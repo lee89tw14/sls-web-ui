@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' http: https:; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>SLS stream manager</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script src="config.js"></script>
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <div class="brand">SLS stream manager <span id="version" class="hint"></span></div>
+      <nav>
+        <button id="btn-refresh" type="button" hidden>Refresh</button>
+        <button id="btn-settings" type="button" aria-expanded="false" aria-controls="settings">Settings</button>
+        <button id="btn-logout" type="button" hidden>Log out</button>
+      </nav>
+    </header>
+    <p id="banner" class="banner" hidden>Demo mode: fake data, nothing is sent to a server. <a id="exit-demo" href="./">Exit demo</a></p>
+    <section id="settings" class="card settings" aria-label="Settings" hidden></section>
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+    <main id="main"><p class="hint">Loading…</p></main>
+    <noscript><p class="card narrow">This page needs JavaScript.</p></noscript>
+  </div>
+</body>
+</html>
