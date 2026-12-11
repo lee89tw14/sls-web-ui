@@ -1,7 +1,9 @@
-// Pure helpers: runtime config, stream URLs, IDs and number formatting. No DOM access.
+// Pure helpers: runtime config, stream URLs, IDs, stats history, the health rule and number formatting.
+// No DOM access. Messages are i18n keys ({ key, vars }) that the page translates.
 
 const AUTO_API_PORT = 8080;
-const MAX_ID_BYTES = 512; // SRT stream ID limit; sls rejects longer IDs with 400
+export const HISTORY_MS = 120_000; // bitrate history kept per pair for the sparkline
+export const RTT_WARN_MS = 50;
 
 // raw: window.SLS_UI_CONFIG (may be missing). page: { protocol, hostname, origin } of the page.
 export function resolveConfig(raw, page) {
@@ -12,31 +14,29 @@ export function resolveConfig(raw, page) {
     if (v === '' || v === '0' || v === 'off') return fallback;
     const n = Number(v);
     if (Number.isInteger(n) && n > 0 && n < 65536) return n;
-    warnings.push(`${name} "${raw[name]}" is not a port number; using ${fallback ?? 'off'}.`);
+    warnings.push({ key: 'wPort', vars: { name, value: String(raw[name]), fallback } });
     return fallback;
   };
 
   let apiBase = text(raw.apiBase).replace(/\/+$/, '');
-  let apiSource = 'config.js';
+  let apiSource = { key: 'srcConfig' };
   if (!apiBase) {
     const https = page.protocol === 'https:';
     apiBase = https ? page.origin : `http://${page.hostname}:${AUTO_API_PORT}`;
-    apiSource = https ? 'automatic: same origin (HTTPS page)' : `automatic: page host, port ${AUTO_API_PORT}`;
+    apiSource = https ? { key: 'srcSameOrigin' } : { key: 'srcAutoPort', vars: { port: AUTO_API_PORT } };
   } else if (apiBase.startsWith('/')) {
     apiBase = page.origin + apiBase;
   } else if (!/^https?:\/\//i.test(apiBase)) {
-    warnings.push(`apiBase "${apiBase}" has no http:// or https://; assuming http://.`);
+    warnings.push({ key: 'wNoScheme', vars: { value: apiBase } });
     apiBase = `http://${apiBase}`;
   }
   let apiHost = page.hostname;
   try {
     apiHost = new URL(apiBase).hostname;
   } catch {
-    warnings.push(`apiBase "${apiBase}" is not a valid URL.`);
+    warnings.push({ key: 'wBadUrl', vars: { value: apiBase } });
   }
-  if (page.protocol === 'https:' && /^http:/i.test(apiBase)) {
-    warnings.push('This page is HTTPS but apiBase is plain HTTP. Browsers block such requests (mixed content); put the API behind the same HTTPS origin.');
-  }
+  if (page.protocol === 'https:' && /^http:/i.test(apiBase)) warnings.push({ key: 'wMixed' });
 
   let srtHost = text(raw.srtHost) || apiHost;
   if (srtHost.includes(':') && !srtHost.startsWith('[')) srtHost = `[${srtHost}]`; // IPv6 literal
@@ -45,26 +45,33 @@ export function resolveConfig(raw, page) {
     apiBase,
     apiSource,
     srtHost,
-    srtHostSource: text(raw.srtHost) ? 'config.js' : 'host of the API base',
+    srtHostSource: text(raw.srtHost) ? { key: 'srcConfig' } : { key: 'srcApiHost' },
     srtSenderPort: port('srtSenderPort', 4001),
     srtPlayerPort: port('srtPlayerPort', 4000),
     srtlaPort: port('srtlaPort', null), // null: no SRTLA ingest, hide the SRTLA URL
+    legacyUiPort: port('legacyUiPort', null), // null: no link to the old UI
     warnings,
   };
 }
 
-// [label, value] rows a user copies into an encoder, a player or NOALBS.
-export function pairLinks(cfg, pair) {
+// Link to the old management UI on the page's own host, or null when config.js sets no legacyUiPort.
+export function legacyUiUrl(cfg, page) {
+  return cfg.legacyUiPort ? `${page.protocol}//${page.hostname}:${cfg.legacyUiPort}/` : null;
+}
+
+// The URLs a user copies, in drawer order: SRTLA, SRT, Play, NOALBS, NOALBS before 2.14.
+// base + path + id + post is the exact URL; the page breaks lines only between those parts.
+// sub is an i18n key for the small second label.
+export function pairUrls(cfg, pair) {
   const q = encodeURIComponent;
-  const stats = `${cfg.apiBase}/stats/${q(pair.player)}`;
+  const row = (key, label, base, path, id, post = '', sub = null) =>
+    ({ key, label, sub, base, path, id, post, url: base + path + id + post });
   return [
-    ['Publisher ID', pair.publisher],
-    ['Player ID', pair.player],
-    ['SRT publish', `srt://${cfg.srtHost}:${cfg.srtSenderPort}?streamid=${q(pair.publisher)}`],
-    cfg.srtlaPort && ['SRTLA publish', `srtla://${cfg.srtHost}:${cfg.srtlaPort}?streamid=${q(pair.publisher)}`],
-    ['SRT play', `srt://${cfg.srtHost}:${cfg.srtPlayerPort}?streamid=${q(pair.player)}`],
-    ['Stats (NOALBS)', stats],
-    ['Stats, legacy (NOALBS < 2.14)', `${stats}?legacy=1`],
+    cfg.srtlaPort && row('srtla', 'SRTLA', `srtla://${cfg.srtHost}:${cfg.srtlaPort}`, '?streamid=', q(pair.publisher)),
+    row('srt', 'SRT', `srt://${cfg.srtHost}:${cfg.srtSenderPort}`, '?streamid=', q(pair.publisher)),
+    row('play', 'Play', `srt://${cfg.srtHost}:${cfg.srtPlayerPort}`, '?streamid=', q(pair.player)),
+    row('stats', 'NOALBS', cfg.apiBase, '/stats/', q(pair.player)),
+    row('legacy', 'NOALBS', cfg.apiBase, '/stats/', q(pair.player), '?legacy=1', 'legacyShort'),
   ].filter(Boolean);
 }
 
@@ -74,26 +81,44 @@ export function newStreamId(prefix) {
   return `${prefix}_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
 }
 
-export function pairProblem({ publisher, player }) {
-  const size = (s) => new TextEncoder().encode(s).length;
-  if (!publisher || !player) return 'Publisher ID and player ID are required.';
-  if (publisher === player) return 'Publisher ID and player ID must differ: the player ID is shared, the publisher ID is the secret publish key.';
-  if (size(publisher) > MAX_ID_BYTES || size(player) > MAX_ID_BYTES) return `IDs can be at most ${MAX_ID_BYTES} bytes.`;
-  if (/[\u0000-\u001f\u007f]/.test(publisher + player)) return 'IDs cannot contain control characters.';
-  return null;
+// Bitrate samples the page polled itself: [{ t: ms, v: kb/s }], the last HISTORY_MS only.
+export function pushSample(hist, t, v, windowMs = HISTORY_MS) {
+  return [...hist.filter((s) => s.t > t - windowMs), { t, v }];
+}
+
+// Sparkline points in a width x height box. The newest sample sits at the right edge and x follows
+// time, so a young history is a short line that grows to the left. One sample: one point, no line.
+export function sparkPoints(hist, { width = 100, height = 40, windowMs = HISTORY_MS } = {}) {
+  if (!hist.length) return [];
+  const end = hist[hist.length - 1].t;
+  const top = Math.max(1, ...hist.map((s) => s.v)) * 1.15;
+  return hist.map(({ t, v }) => [
+    width - ((end - t) / windowMs) * width,
+    height - 2 - (Math.max(0, v) / top) * (height - 6),
+  ]);
+}
+
+// Health rule: warn when RTT is over 50 ms, or when dropped packets rose since the previous poll.
+// cur is this poll's stats state (api.js), prev the one before it.
+export function assess(prev, cur) {
+  if (cur?.kind !== 'live') return { warn: false, rtt: false, drop: false, dropDelta: 0 };
+  const rtt = cur.pub.rtt != null && cur.pub.rtt > RTT_WARN_MS;
+  const before = prev?.kind === 'live' ? prev.pub.dropped : null;
+  const now = cur.pub.dropped;
+  const dropDelta = before != null && now != null && now > before ? now - before : 0;
+  return { warn: rtt || dropDelta > 0, rtt, drop: dropDelta > 0, dropDelta };
 }
 
 const none = (v) => v == null || !Number.isFinite(v);
 
 export const fmt = {
-  kbps: (v) => (none(v) ? '–' : v >= 1000 ? `${(v / 1000).toFixed(2)} Mb/s` : `${Math.round(v)} kb/s`),
-  ms: (v) => (none(v) ? '–' : `${v < 1 ? v.toFixed(2) : v < 10 ? v.toFixed(1) : Math.round(v)} ms`),
-  count: (v) => (none(v) ? '–' : Math.round(v).toLocaleString('en-US')),
-  duration(v) {
-    if (none(v)) return '–';
-    const s = Math.max(0, Math.floor(v));
-    const [h, m, sec] = [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60];
-    const pad = (n) => String(n).padStart(2, '0');
-    return h ? `${h}h ${pad(m)}m ${pad(sec)}s` : m ? `${m}m ${pad(sec)}s` : `${sec}s`;
-  },
+  // 4820 -> "4,820", 0.191 -> "0.2", 86 -> "86"
+  num: (v) => (none(v) ? '–' : v.toLocaleString('en-US', { maximumFractionDigits: 1 })),
+  clock: (date) => date.toLocaleTimeString('en-GB', { hour12: false }),
 };
+
+// Seconds -> { h, m, s }; the page picks the units ("1 小時 12 分", "1h 12m") by language.
+export function uptimeParts(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  return { h: Math.floor(s / 3600), m: Math.floor((s % 3600) / 60), s: s % 60 };
+}

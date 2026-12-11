@@ -1,32 +1,137 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-Hant">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' http: https:; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <title>SLS stream manager</title>
+  <title>SLS 串流管理</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
   <script src="config.js"></script>
   <script type="module" src="app.js"></script>
 </head>
-<body>
-  <div class="wrap">
-    <header class="top">
-      <div class="brand">SLS stream manager <span id="version" class="hint"></span></div>
-      <nav>
-        <button id="btn-refresh" type="button" hidden>Refresh</button>
-        <button id="btn-settings" type="button" aria-expanded="false" aria-controls="settings">Settings</button>
-        <button id="btn-logout" type="button" hidden>Log out</button>
-      </nav>
-    </header>
-    <p id="banner" class="banner" hidden>Demo mode: fake data, nothing is sent to a server. <a id="exit-demo" href="./">Exit demo</a></p>
-    <section id="settings" class="card settings" aria-label="Settings" hidden></section>
-    <p id="status" class="status" role="status" aria-live="polite"></p>
-    <main id="main"><p class="hint">Loading…</p></main>
-    <noscript><p class="card narrow">This page needs JavaScript.</p></noscript>
+<body class="no-anim">
+
+<header class="rack" id="rack">
+  <div class="brand">
+    <p class="app" data-i18n="app">SLS 串流管理</p>
+    <span class="srv" id="srv" data-state="wait"><span class="lamp" aria-hidden="true"></span><span id="srv-text" data-i18n="srvWait">連線中…</span><span class="ver" id="srv-ver"></span></span>
   </div>
+  <div class="tools">
+    <span class="updated" id="updated"></span>
+    <a class="old-ui" id="old-ui" href="./" hidden data-i18n="oldUi">舊版介面</a>
+    <button type="button" class="btn act-refresh signed" data-act="refresh" data-i18n-aria="refresh" aria-label="重新整理"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5A8 8 0 1 1 17.7 6"/><path d="M20 4v5h-5"/></svg><span class="lbl" data-i18n="refresh">重新整理</span></button>
+    <button type="button" class="btn btn-primary act-new signed" data-act="new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span data-i18n="newPair">新增串流組</span></button>
+    <button type="button" class="btn act-settings" data-act="settings" data-i18n-aria="settings" aria-label="設定"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg><span class="lbl" data-i18n="settings">設定</span></button>
+    <div class="lang" role="group" data-i18n-aria="langGroup" aria-label="介面語言">
+      <button type="button" data-lang="zh" lang="zh-Hant" aria-pressed="true">中文</button>
+      <button type="button" data-lang="en" lang="en" aria-pressed="false">EN</button>
+    </div>
+    <button type="button" class="btn act-logout signed" id="btn-logout" data-act="logout" data-i18n-aria="logout" aria-label="登出"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20H9"/><path d="M15 16l4-4-4-4"/><path d="M19 12H9"/></svg><span class="lbl" id="logout-label" data-i18n="logout">登出</span></button>
+  </div>
+</header>
+
+<main class="stage" id="stage">
+  <h1 class="vh" data-i18n="app">SLS 串流管理</h1>
+  <p class="banner" id="banner" hidden><span data-i18n="banner">示範模式：資料是假的，不會連到伺服器。</span> <a id="exit-demo" href="./" data-i18n="exitDemo">離開示範</a></p>
+  <div id="view"><p class="wait">…</p></div>
+  <div id="board" hidden>
+    <section aria-labelledby="wall-title">
+      <h2 class="vh" id="wall-title" data-i18n="wallTitle">直播中的串流組</h2>
+      <div class="wall" id="wall"></div>
+    </section>
+    <section class="roster" aria-labelledby="list-title">
+      <div class="roster-head">
+        <h2 id="list-title" data-i18n="listTitle">串流組</h2>
+        <span class="count" id="count"></span>
+      </div>
+      <div class="cols" aria-hidden="true">
+        <span class="h-st" data-i18n="colStatus">狀態</span>
+        <span class="h-name" data-i18n="colName">說明</span>
+        <span class="h-n"><span data-i18n="bitrate">位元率</span><small>kb/s</small></span>
+        <span class="h-n"><span data-i18n="rtt">往返延遲</span><small>ms</small></span>
+        <span class="h-n" data-i18n="drop">丟包</span>
+        <span class="h-n" data-i18n="uptime">連線時間</span>
+        <span></span>
+      </div>
+      <ul class="list" id="list"></ul>
+    </section>
+  </div>
+  <noscript><p class="sheet">這個頁面需要 JavaScript。This page needs JavaScript.</p></noscript>
+</main>
+
+<nav class="dock signed" id="dock" data-i18n-aria="dockLabel" aria-label="操作">
+  <button type="button" class="btn act-refresh" data-act="refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5A8 8 0 1 1 17.7 6"/><path d="M20 4v5h-5"/></svg><span data-i18n="refresh">重新整理</span></button>
+  <button type="button" class="btn btn-primary act-new" data-act="new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span data-i18n="newPair">新增串流組</span></button>
+  <button type="button" class="btn act-settings" data-act="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg><span data-i18n="settings">設定</span></button>
+</nav>
+
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer" role="dialog" aria-labelledby="drawer-title" inert>
+  <div class="grab" aria-hidden="true"></div>
+  <div id="drawer-body"></div>
+</aside>
+
+<dialog id="dlg-new" aria-labelledby="dlg-new-title">
+  <form id="form-new" novalidate>
+    <div class="dlg-head">
+      <h2 id="dlg-new-title" data-i18n="newTitle">新增串流組</h2>
+      <p data-i18n="newDesc">會產生一組新的推流與拉流 URL。</p>
+    </div>
+    <div class="dlg-body">
+      <div class="field">
+        <label for="new-desc" data-i18n="descLabel">說明（選填）</label>
+        <input id="new-desc" name="description" maxlength="200" autocomplete="off" data-i18n-ph="descPh" placeholder="例如：機車 IRL">
+      </div>
+      <p class="form-error" id="new-error" role="alert"></p>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" class="btn" id="new-cancel" data-i18n="cancel">取消</button>
+      <button type="submit" class="btn btn-primary" id="new-submit" data-i18n="create">建立</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-settings" aria-labelledby="dlg-set-title">
+  <div class="dlg-head">
+    <h2 id="dlg-set-title" data-i18n="setTitle">設定</h2>
+  </div>
+  <div class="dlg-body">
+    <div class="field">
+      <span class="flabel" data-i18n="apiAddr">API 位址</span>
+      <span class="ro" id="set-api"></span>
+      <p class="help" id="set-api-src"></p>
+    </div>
+    <div class="field">
+      <span class="flabel" data-i18n="hostName">URL 裡的主機名稱</span>
+      <span class="ro" id="set-host"></span>
+      <p class="help"><span data-i18n="hostHelp">推流和拉流的 URL 都用這個位址。</span> <span id="set-host-src"></span></p>
+    </div>
+    <div class="field">
+      <span class="flabel" data-i18n="ports">連接埠</span>
+      <dl class="ports">
+        <div><dt data-i18n="pSrtla">SRTLA 推流</dt><dd class="ro" id="set-srtla"></dd></div>
+        <div><dt data-i18n="pSrtPub">SRT 推流</dt><dd class="ro" id="set-srt-pub"></dd></div>
+        <div><dt data-i18n="pSrtPlay">SRT 拉流</dt><dd class="ro" id="set-srt-play"></dd></div>
+        <div><dt data-i18n="pHttp">API 與統計</dt><dd class="ro" id="set-http"></dd></div>
+        <div><dt data-i18n="pOldUi">舊版介面</dt><dd class="ro" id="set-oldui"></dd></div>
+      </dl>
+    </div>
+    <ul class="warnings" id="set-warnings" hidden></ul>
+    <p class="help" data-i18n="setNote"></p>
+    <div class="test-row">
+      <button type="button" class="btn" id="set-test" data-i18n="test">測試 API 連線</button>
+      <span class="test-result" id="set-test-result" role="status"></span>
+    </div>
+  </div>
+  <div class="dlg-foot">
+    <button type="button" class="btn btn-primary" id="set-close" data-i18n="close">關閉</button>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="vh" id="announce" aria-live="polite"></div>
 </body>
 </html>

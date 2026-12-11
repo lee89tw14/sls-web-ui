@@ -1,2 +1,6 @@
 node_modules/
 *.log
+# verify/drive.mjs: admin key and run output
+verify/.key
+verify/results-*.json
+verify/fail-*.png

@@ -6,4 +6,5 @@ window.SLS_UI_CONFIG = {
   srtSenderPort: 4001, // SRT publish
   srtPlayerPort: 4000, // SRT play
   srtlaPort: 5000,     // SRTLA publish. '' or 'off': no SRTLA URL
+  legacyUiPort: '',    // port of the old management UI on this host. Empty: no "Old UI" link
 };

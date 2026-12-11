@@ -1,35 +1,35 @@
 // In-memory stand-in for the sls API, used with ?demo=1. Same interface as createApi().
+// Pairs and numbers follow the design brief: one SRTLA phone with a weak link, one healthy OBS
+// machine, two idle pairs.
 import { ApiError, statsState } from './api.js';
-import { newStreamId } from './lib.js';
 
 export function createDemoApi() {
-  const pairs = [];
-  const profile = new Map(); // player ID -> 'srtla' | 'srt' | 'off'
-  const add = (description, kind) => {
-    const pair = { publisher: newStreamId('live'), player: newStreamId('play'), description };
-    pairs.push(pair);
-    profile.set(pair.player, kind);
-  };
-  add('Backpack: Moblin over SRTLA, two modems', 'srtla');
-  add('Studio PC: OBS over SRT', 'srt');
-  add('', 'off');
+  const pairs = [
+    { description: '手機 IRL（SRTLA）', publisher: 'live_7c1e94b2a0d35f68', player: 'play_3f0a6d91c28e47b5' },
+    { description: 'OBS 主機位', publisher: 'live_919aa34dafe8c409', player: 'play_4211d6b07c898713' },
+    { description: '備用', publisher: 'live_51ab0c7e9d2f4a13', player: 'play_9e24c8b1f07d6a52' },
+    { description: '測試用', publisher: 'live_a0f3e6d2c5b18749', player: 'play_62d7b9e0a4c1f835' },
+  ];
+  const profile = new Map([[pairs[0].player, 'srtla'], [pairs[1].player, 'srt']]); // others: offline
 
-  const since = Date.now() - 4_521_000;
+  const started = Date.now();
   const jitter = (v, spread) => v * (1 + (Math.random() - 0.5) * spread);
   const later = (value) => new Promise((resolve) => setTimeout(() => resolve(value), 150));
+  let dropped = 37; // the phone's counter grows now and then, which trips the "rising drops" warning
 
   function publisher(kind) {
-    const uptime = Math.round((Date.now() - since) / 1000);
+    const up = Math.round((Date.now() - started) / 1000);
     if (kind === 'srt') {
-      const bitrate = jitter(6000, 0.15);
-      return { bitrate, throughput: bitrate * 1.04, rtt: jitter(24, 0.4), dropped_pkts: 3, uptime: uptime - 1800, latency: 2000, buffer: jitter(1990, 0.02) };
+      const bitrate = Math.round(jitter(6010, 0.02));
+      return { bitrate, throughput: Math.round(bitrate * 1.03), rtt: jitter(0.4, 0.5), dropped_pkts: 0, uptime: 24 * 60 + up, latency: 500, buffer: Math.round(jitter(470, 0.03)) };
     }
+    if (Math.random() < 0.4) dropped += 1 + Math.floor(Math.random() * 3);
     const peers = [
-      { connection_id: '5c1e09a4', bitrate: jitter(3400, 0.3), jitter: jitter(2.4, 0.6), uptime },
-      { connection_id: 'b27f6d31', bitrate: jitter(1900, 0.5), jitter: jitter(7.9, 0.6), uptime: uptime - 312 },
-    ].map((p) => ({ ...p, throughput: p.bitrate * 1.05 }));
+      { connection_id: '5c1e09a4', bitrate: Math.round(jitter(3100, 0.3)), jitter: jitter(2.4, 0.6), uptime: 72 * 60 + up },
+      { connection_id: 'b27f6d31', bitrate: Math.round(jitter(1700, 0.5)), jitter: jitter(7.9, 0.6), uptime: 58 * 60 + up },
+    ].map((p) => ({ ...p, throughput: Math.round(p.bitrate * 1.05) }));
     const sum = (k) => peers.reduce((t, p) => t + p[k], 0);
-    return { bitrate: sum('bitrate'), throughput: sum('throughput'), rtt: jitter(48, 0.4), dropped_pkts: 17, uptime, latency: 3000, buffer: jitter(2950, 0.02), peers };
+    return { bitrate: sum('bitrate'), throughput: sum('throughput'), rtt: Math.round(jitter(86, 0.3)), dropped_pkts: dropped, uptime: 72 * 60 + up, latency: 2000, buffer: Math.round(jitter(1640, 0.04)), peers };
   }
 
   return {
@@ -39,7 +39,6 @@ export function createDemoApi() {
       await later();
       if (pairs.some((p) => p.player === pair.player)) throw new ApiError(409, `Stream ID with player '${pair.player}' already exists`);
       pairs.push({ ...pair });
-      profile.set(pair.player, 'off');
     },
     async remove(player) {
       await later();
@@ -49,9 +48,9 @@ export function createDemoApi() {
     },
     async stats(player) {
       await later();
+      if (!pairs.some((p) => p.player === player)) return statsState(404, { message: 'Invalid player key' });
       const kind = profile.get(player);
-      if (!kind || !pairs.some((p) => p.player === player)) return statsState(404, { message: 'Invalid player key' });
-      if (kind === 'off') return statsState(200, { status: 'ok', message: 'Publisher is currently not streaming' });
+      if (!kind) return statsState(200, { status: 'ok', message: 'Publisher is currently not streaming' });
       return statsState(200, { status: 'ok', publisher: publisher(kind) });
     },
   };
