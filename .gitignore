@@ -1,4 +1,5 @@
 node_modules/
+dist/
 *.log
 # verify/drive.mjs: admin key and run output
 verify/.key

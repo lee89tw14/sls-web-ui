@@ -2,7 +2,7 @@
 
 A management page for SRT Live Server (sls) and the [irl-receiver](https://github.com/lee89tw14/irl-receiver) bundle. A monitor wall shows every pair that is live, with the bitrate of the last two minutes. A list below shows all pairs. Click a tile or a row to see the pair's numbers, copy its five URLs, or delete it.
 
-The page is plain HTML, CSS, and ES modules. There is no build step and no npm dependency. Any static web server can serve it.
+The page is written in TypeScript and React and built with Vite. The build output in `dist/` is static files, so any static web server can serve it. The only runtime dependencies are `react` and `react-dom`.
 
 It is a clean-room implementation, written from `srt-live-server/API.md`, the sls source (`slscore/SLSApiServer.cpp`, `slscore/SLSManager.cpp`), and the srtla-receiver packaging. No code, markup, or text of `sls-management-ui` was used.
 
@@ -12,7 +12,7 @@ It is a clean-room implementation, written from `srt-live-server/API.md`, the sl
 
 <img src="docs/screens/phone.png" alt="Monitor wall on a phone, 390 px wide" width="390">
 
-These screenshots come from `node verify/drive.mjs screens` against sls 1.5.4 with two live publishers: an SRTLA feed over two links, whose round-trip time of about 140 ms gives its tile the amber frame, and a plain SRT feed.
+These screenshots come from `npm run verify -- screens` against sls 1.5.4 with two live publishers: an SRTLA feed over two links, whose round-trip time of about 140 ms gives its tile the amber frame, and a plain SRT feed.
 
 ## What the page shows
 
@@ -46,15 +46,27 @@ All six come from `GET /stats/<player ID>`. A field sls does not send is hidden,
 
 Older sls builds and `?legacy=1` answer with `pktRcvDrop` and `msRcvBuf`. The page reads those as dropped packets and buffer.
 
-## Run it from a folder
+## Develop and build
 
-1. Serve the folder over HTTP. For example, run `python3 -m http.server 8000` in this folder.
-2. Open `http://<host>:8000/`.
+You need Node 22.
+
+1. `npm ci` installs the dependencies from `package-lock.json`.
+2. `npm run dev` starts the Vite dev server. Open the URL it prints.
 3. Paste the admin API key. sls prints it once, on first start: `Generated default admin API key: ...`.
+
+`npm run build` type-checks the code and writes the page to `dist/`. Serve that folder over HTTP, for example with `python3 -m http.server 8000 -d dist`. A page opened as a `file://` URL does not work, because browsers do not load ES modules from files.
+
+`public/config.js` is the default settings file. It is copied to `dist/` as it is and never bundled, so a server can replace it (see [Settings](#settings)).
 
 The page keeps the key in `localStorage` under `sls-ui.api-key`. **Log out** removes it.
 
-A page opened as a `file://` URL does not work, because browsers do not load ES modules from files.
+| Path | What it holds |
+|---|---|
+| `src/types.ts` | The data shapes: pairs, stats states, config, strings |
+| `src/lib.ts`, `src/api.ts`, `src/i18n.ts`, `src/demo.ts` | Pure helpers, the sls client, the two string tables, the demo API |
+| `src/store.ts` | Page state, polling, the rate-limit pause, and the actions the components call |
+| `src/components/` | One React component per part of the page |
+| `style.css` | All styles |
 
 ## Preview without a server
 
@@ -81,7 +93,7 @@ Set `srtHost` when the API sits behind an HTTP proxy or a tunnel. SRT and SRTLA 
 
 ## Run the container
 
-Build the image and run it with a read-only root file system:
+The Dockerfile builds the page in a Node stage and copies `dist/` into an nginx stage. Build the image and run it with a read-only root file system:
 
 ```sh
 docker build -t sls-web-ui .
@@ -145,12 +157,13 @@ sls counts its rate limits per client IP. Behind a proxy, every browser and ever
 - **Stats requests carry no `Authorization` header.** sls does not need one there, and without it the browser sends no preflight.
 - **Stream IDs in URLs.** The page encodes IDs with `encodeURIComponent` in `streamid=` and in URL paths.
 - **Copy buttons.** On `https:` pages and on `localhost` the page uses the Clipboard API. On other `http:` pages the browser has none, so the page falls back to a selection copy.
-- **Untrusted text.** The page builds all elements with `createElement` and `textContent`. It never assigns server data to `innerHTML`.
+- **Untrusted text.** The page renders server data only as React text, which React escapes. It never uses `dangerouslySetInnerHTML` or `innerHTML`.
 
 ## Check it
 
-- `node verify/lib-check.mjs .` checks the pure helpers: config, URLs, the sparkline history, the warning rule, number formats, the two string tables, and stats parsing. The release workflow runs it.
-- `node verify/drive.mjs <phase>` drives the page in headless Chrome over the DevTools protocol. It needs Node 22 and `google-chrome`, and has no npm dependency.
+- `npm run typecheck` type-checks `src/`. The release workflow runs it.
+- `npm run check` checks the pure helpers: config, URLs, the sparkline history, the warning rule, number formats, the two string tables, and stats parsing. The release workflow runs it.
+- `npm run verify -- <phase>` drives the page in headless Chrome over the DevTools protocol. It needs `google-chrome`. Both scripts run through `tsx`, because they import the TypeScript sources.
 
 | Phase | Needs | Checks |
 |---|---|---|
@@ -165,8 +178,11 @@ sls counts its rate limits per client IP. Behind a proxy, every browser and ever
 | `screens` | sls with two live pairs | the README screenshots |
 | `oldui` | `IMAGE` | the **Old UI** link with and without the `legacy-ui` profile, and a bad `LEGACY_UI_PORT` |
 | `unreachable` | `IMAGE` | an API that refuses connections: sign-in note, retry view, demo link |
+| `parity` | the page, `PARITY_OUT` | 28 states (sign-in, board, panel, delete confirmation, Settings, New pair, API not reachable) at 390 and 1366 px in both languages, from fixed sls answers and a frozen clock. It saves a screenshot and a DOM dump of each page region per state. With `PARITY_BASE`, each must match the one recorded there |
 
-Settings for `drive.mjs`: `UI_URL` (default `http://127.0.0.1:28124/`), `API_URL` (default `http://127.0.0.1:8080`), `KEY_FILE` (default `verify/.key`; git ignores it, and the results never contain the key), and `IMAGE` (an image to start containers from). Each run writes `verify/results-<phase>.json` and exits with 1 when a check fails. Phases that change sls delete only the pairs they created.
+Settings for `drive.mjs`: `UI_URL` (default `http://127.0.0.1:28124/`), `API_URL` (default `http://127.0.0.1:8080`), `KEY_FILE` (default `verify/.key`; git ignores it, and the results never contain the key), `IMAGE` (an image to start containers from), and `VERIFY_OUT` (where results go, default `verify/`). Each run writes `results-<phase>.json` and exits with 1 when a check fails. Phases that change sls delete only the pairs they created.
+
+Settings for `parity`: `PARITY_OUT` (where the screenshots and DOM dumps go), `PARITY_BASE` (a recorded set to compare with), `PARITY_ONLY` (comma-separated state names, such as `board,settings`), and `PARITY_PARTIAL=1` (do not wait for the wall and list). The DOM dumps ignore attribute order and keep text and whitespace. A pixel counts as different when a channel differs by more than 24 levels, because Chrome draws some anti-aliased edges a little differently from run to run.
 
 ## Limits
 

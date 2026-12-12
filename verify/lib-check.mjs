@@ -1,15 +1,15 @@
 // Checks the pure parts of the UI in Node: config resolution, the old-UI link, the five URLs,
 // bitrate history and sparkline, the health rule, formatting, the string tables, stats parsing.
-// Run: node verify/lib-check.mjs .
+// Run: npm run check   (tsx runs it, because it imports the TypeScript sources)
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 
 const dir = process.argv[2];
 const load = (file) => import(pathToFileURL(path.join(dir, file)));
-const { resolveConfig, legacyUiUrl, pairUrls, newStreamId, pushSample, sparkPoints, assess, fmt, uptimeParts, HISTORY_MS } = await load('lib.js');
-const { statsState } = await load('api.js');
-const { STRINGS, LANGS, HTML_LANG, translate } = await load('i18n.js');
+const { resolveConfig, legacyUiUrl, pairUrls, newStreamId, pushSample, sparkPoints, assess, fmt, uptimeParts, HISTORY_MS } = await load('src/lib.ts');
+const { statsState } = await load('src/api.ts');
+const { STRINGS, LANGS, HTML_LANG, translate } = await load('src/i18n.ts');
 
 const httpPage = { protocol: 'http:', hostname: '203.0.113.7', origin: 'http://203.0.113.7:3000' };
 const httpsPage = { protocol: 'https:', hostname: 'irl.example.com', origin: 'https://irl.example.com' };
