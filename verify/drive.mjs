@@ -327,12 +327,29 @@ function stressApi() {
     return null;
   };
 }
+// Text sits in the vertical middle of its box: the URL in its frame, the row label and Copy against that
+// frame, the name strip under each monitor (unselected: the dark band below the screen).
+const VCENTER = `(() => { const out = []; const mid = (r) => (r.top + r.bottom) / 2;
+  const textBox = (e) => { const g = document.createRange(); g.selectNodeContents(e); const rs = [...g.getClientRects()].filter((r) => r.width > 0);
+    return { top: Math.min(...rs.map((r) => r.top)), bottom: Math.max(...rs.map((r) => r.bottom)) }; };
+  const off = (what, a, b) => { const d = mid(a) - mid(b); if (Math.abs(d) > 1.5) out.push(what + ' ' + (d > 0 ? 'low ' : 'high ') + Math.abs(d).toFixed(1) + ' px'); };
+  for (const row of document.querySelectorAll('#drawer.open .crow')) { const url = row.querySelector('.url'); if (!url.offsetParent) continue;
+    const box = url.getBoundingClientRect(); const k = row.dataset.row;
+    off(k + ' URL text', textBox(url), box);
+    // the label and Copy count only where they sit beside the URL (narrow panels put them on a line above)
+    const beside = (r) => r.top < box.bottom - 2 && r.bottom > box.top + 2;
+    const label = row.querySelector('.clabel'); if (beside(label.getBoundingClientRect())) off(k + ' label', textBox(label), box);
+    const copy = row.querySelector('.copy').getBoundingClientRect(); if (beside(copy)) off(k + ' Copy', copy, box); }
+  for (const t of document.querySelectorAll('#wall .tile-live:not(.is-selected)')) { // the dark band from the screen's foot to the tile's
+    const band = { top: t.querySelector('.screen').getBoundingClientRect().bottom, bottom: t.getBoundingClientRect().bottom };
+    off('strip ' + t.querySelector('.name').textContent.slice(0, 12), textBox(t.querySelector('.name')), band); }
+  return out; })()`;
 // Live tiles of one width have the same lines, whatever their numbers: equal top and bottom line heights.
 const TILE_SAME = `(() => { const tiles = [...document.querySelectorAll('#wall .tile-live')]; const out = [];
   for (const sel of ['.osd-top', '.osd-bottom']) { const hs = tiles.map((t) => Math.round(t.querySelector(sel).getBoundingClientRect().height));
     if (new Set(hs).size > 1) out.push(sel + ' ' + hs.join('/')); }
   return out; })()`;
-const STRESS_WIDTHS = [280, 320, 360, 375, 390, 412, 430, 540, 600, 768, 900, 1024, 1180, 1366, 1920];
+const STRESS_WIDTHS = [280, 320, 360, 375, 390, 412, 430, 540, 600, 768, 811, 900, 1024, 1180, 1366, 1920];
 const SMALL_TARGETS = `(() => { const out = [];
   for (const el of document.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')) {
     if (el.closest('[hidden], .vh') || el.disabled) continue;
@@ -490,18 +507,20 @@ const phases = {
     const answer = stressApi();
     const cors = [{ name: 'Access-Control-Allow-Origin', value: '*' }, { name: 'Access-Control-Allow-Headers', value: 'Authorization, Content-Type' },
       { name: 'Access-Control-Allow-Methods', value: 'GET, POST, DELETE, OPTIONS' }, { name: 'Content-Type', value: 'application/json' }];
+    // a request the page dropped meanwhile (navigation) has no interception left to answer: ignore that
+    const reply = (method, params) => p.send(method, params).catch((e) => { if (!/Invalid InterceptionId/.test(e.message)) throw e; });
     p.on('Fetch.requestPaused', ({ requestId, request }) => {
-      if (request.method === 'OPTIONS') return p.send('Fetch.fulfillRequest', { requestId, responseCode: 204, responseHeaders: cors });
+      if (request.method === 'OPTIONS') return reply('Fetch.fulfillRequest', { requestId, responseCode: 204, responseHeaders: cors });
       const body = answer(request.url);
-      if (!body) return p.send('Fetch.continueRequest', { requestId });
-      p.send('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: cors, body: Buffer.from(JSON.stringify(body)).toString('base64') });
+      if (!body) return reply('Fetch.continueRequest', { requestId });
+      reply('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: cors, body: Buffer.from(JSON.stringify(body)).toString('base64') });
     });
     await p.send('Fetch.enable', { patterns: ['*/health', '*/api/stream-ids*', '*/stats/*'].map((urlPattern) => ({ urlPattern, requestStage: 'Request' })) });
     await p.goto(BASE);
     await p.evaluate(`localStorage.setItem('sls-ui.api-key', 'stress')`);
     out.views = {};
     const measure = async (name) => {
-      const v = { layout: await p.evaluate(LAYOUT), overflow: await p.evaluate(OVERFLOW), header: await p.evaluate(HEADER_CLASH), align: await p.evaluate(ROW_ALIGN), tiles: await p.evaluate(TILE_SAME), small: await p.evaluate(SMALL_TARGETS) };
+      const v = { layout: await p.evaluate(LAYOUT), overflow: await p.evaluate(OVERFLOW), header: await p.evaluate(HEADER_CLASH), align: await p.evaluate(ROW_ALIGN), tiles: await p.evaluate(TILE_SAME), vcenter: await p.evaluate(VCENTER), small: await p.evaluate(SMALL_TARGETS) };
       out.views[name] = v;
       if (process.env.STRESS_SHOTS) {
         const { data } = await p.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: !name.includes('drawer') });
@@ -514,6 +533,7 @@ const phases = {
       check(`${name}: header items do not touch`, v.header.length === 0, v.header);
       check(`${name}: list numbers line up across rows`, v.align.length === 0, v.align);
       check(`${name}: live tiles have the same lines`, v.tiles.length === 0, v.tiles);
+      check(`${name}: text sits in the vertical middle of its box`, v.vcenter.length === 0, v.vcenter);
       check(`${name}: tap targets at least 44 px`, v.small.length === 0, v.small);
     };
     for (const w of STRESS_WIDTHS) {
