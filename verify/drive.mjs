@@ -390,15 +390,18 @@ const LINE_ITEMS = `(() => { const groups = []; const rgb = (c) => c.match(/\\d+
   const shown = (e) => { if (!e || !e.getClientRects().length) return false; const b = e.getBoundingClientRect(); if (b.top < 4 || b.bottom > innerHeight - 4) return false;
     const hit = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2); return !hit || e.contains(hit) || hit.contains(e) || !!e.closest('.tile, .row')?.contains(hit); };
   const text = (e) => { if (!shown(e)) return null; const probe = document.createElement('span'); probe.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
-    e.appendChild(probe); const y = probe.getBoundingClientRect().top; probe.remove(); return { kind: 'text', baseline: y, mid: y - 0.36 * parseFloat(getComputedStyle(e).fontSize) }; };
+    e.appendChild(probe); const y = probe.getBoundingClientRect().top; probe.remove(); const b = e.getBoundingClientRect(); return { kind: 'text', baseline: y, mid: y - 0.36 * parseFloat(getComputedStyle(e).fontSize), t: b.top, b: b.bottom }; };
   const icon = (e, color) => { if (!shown(e)) return null; const b = e.getBoundingClientRect(); return { kind: 'icon', l: b.left, r: b.right, t: b.top, b: b.bottom, rgb: rgb(color) }; };
-  const group = (what, ...items) => { const g = items.filter(Boolean); if (g.length > 1) groups.push({ what, items: g }); };
+  // a group counts only while its items share a line (a wrapped note under the tally is not on its line)
+  const group = (what, ...items) => { const g = items.filter(Boolean); if (g.length > 1 && g.every((a) => g.every((c) => a.t < c.b && c.t < a.b))) groups.push({ what, items: g }); };
   document.querySelectorAll('#wall .tile-live').forEach((t) => { const ic = t.querySelector('.health svg, .health .lamp');
     group('tile status ' + t.querySelector('.name').textContent.slice(0, 10), ic && icon(ic, ic.tagName === 'svg' ? getComputedStyle(ic).color : getComputedStyle(ic).backgroundColor), text(t.querySelector('.health-text')));
     group('tile name strip ' + t.querySelector('.name').textContent.slice(0, 10), text(t.querySelector('.umd .tally > .t') ?? t.querySelector('.umd .tally')), text(t.querySelector('.umd .name')));
     const hs = t.querySelector('.health').getBoundingClientRect(), up = t.querySelector('.osd-top .up');
     if (up && Math.abs(up.getBoundingClientRect().top - hs.top) < 8) group('tile top line ' + t.querySelector('.name').textContent.slice(0, 10), text(t.querySelector('.health-text')), text(up));
     t.querySelectorAll('.m').forEach((m) => group('tile metric ' + m.querySelector('.k').textContent, text(m.querySelector('.k')), text(m.querySelector('.v')))); });
+  const ds = document.querySelector('#drawer.open .d-sub'); // the panel's state tally and the note beside it
+  if (ds) group('panel state line', text(ds.querySelector('.tally > .t') ?? ds.querySelector('.tally')), text(ds.querySelector(':scope > span:not(.tally)')));
   if (getComputedStyle(document.querySelector('.cols')).display === 'none') document.querySelectorAll('#list .row:not(.is-off)').forEach((r) => { const n = r.querySelector('.r-name').textContent.slice(0, 10);
     group('state line ' + n, text(r.querySelector('.r-state')), text(r.querySelector('.c-up .cap')), text(r.querySelector('.c-up .v')));
     for (const c of ['.c-rtt', '.c-drop']) group(c + ' line ' + n, text(r.querySelector(c + ' .cap')), text(r.querySelector(c + ' .v'))); });
@@ -661,8 +664,10 @@ const phases = {
       const bad = off.filter((o) => o.off == null || Math.abs(o.off) > 1.5).map((o) => `${o.what} ${o.off == null ? 'no ink found' : (o.off > 0 ? 'low ' : 'high ') + Math.abs(o.off).toFixed(1) + ' px'}`);
       check(`${name}: text ink sits in the middle of pills, badges, buttons and name strips`, (items.length > 0 || name.includes('panel')) && bad.length === 0, bad.length ? bad : 'nothing measured');
       const lines = await p.evaluate(LINE_ITEMS);
-      const uneven = lines.map((g) => ({ what: g.what, spread: lineSpread(img, g) })).filter((g) => g.spread == null || g.spread > 1.25);
-      if (!/panel|settings/.test(name)) check(`${name}: things on one line look level (baselines within 1.25 px, icons on the letters' middle)`, (lines.length > 0 || !name.includes('wall')) && uneven.length === 0, uneven.length ? uneven.map((g) => `${g.what} ${g.spread == null ? 'no ink' : g.spread.toFixed(1) + ' px apart'}`) : 'nothing measured');
+      const spreads = lines.map((g) => ({ what: g.what, spread: lineSpread(img, g) }));
+      (out.lines ??= {})[name] = spreads.map((g) => `${g.what} ${g.spread == null ? 'no ink' : g.spread.toFixed(2)}`);
+      const uneven = spreads.filter((g) => g.spread == null || g.spread > 1.25);
+      if (!/settings/.test(name)) check(`${name}: things on one line look level (baselines within 1.25 px, icons on the letters' middle)`, (lines.length > 0 || !name.includes('wall')) && uneven.length === 0, uneven.length ? uneven.map((g) => `${g.what} ${g.spread == null ? 'no ink' : g.spread.toFixed(1) + ' px apart'}`) : 'nothing measured');
     };
     for (const w of [360, 390, 811, 1366]) {
       await p.viewport(w, w < 600 ? 800 : 900, w < 900, 2);
@@ -677,6 +682,9 @@ const phases = {
         await inkCheck(`${w}px ${lang} wall ink`);
         await openDrawerOf(p, `document.querySelectorAll("#list .row")[0]`);
         await inkCheck(`${w}px ${lang} panel ink`);
+        await closeDrawer(p);
+        await openDrawerOf(p, `document.querySelectorAll("#list .row")[3]`); // offline: the state tally has a note beside it
+        await inkCheck(`${w}px ${lang} offline panel ink`);
         await closeDrawer(p);
         await p.click(visible('.act-settings'));
         await p.waitFor(`document.getElementById('dlg-settings').open`);
