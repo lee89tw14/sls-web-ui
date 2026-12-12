@@ -43,11 +43,24 @@ function setProps(el, props) {
   }
 }
 
+// Buttons keep their words in a span of their own, so CSS can trim that span to its
+// letters (text-box) and the words sit in the middle beside an icon. A bare text node cannot be trimmed.
+const LABELLED = '.btn';
+const wrapText = (el, c) => (typeof c === 'string' && el.matches(LABELLED) ? h('span', { class: 't' }, c) : c);
+
 function h(tag, props, ...children) {
   const el = document.createElement(tag);
   setProps(el, props);
-  el.append(...children.flat(Infinity).filter((c) => c != null && c !== false && c !== ''));
+  el.append(...children.flat(Infinity).filter((c) => c != null && c !== false && c !== '').map((c) => wrapText(el, c)));
   return el;
+}
+
+// Set an element's words; a labelled one gets them in its span.t.
+function setText(el, s) {
+  if (!el.matches(LABELLED)) { el.textContent = s; return; }
+  let span = el.querySelector(':scope > span.t');
+  if (!span) { span = h('span', { class: 't' }); el.replaceChildren(...[...el.childNodes].filter((n) => n.nodeType === 1 && !n.matches('span.t')), span); }
+  span.textContent = s;
 }
 
 function svg(tag, props, ...children) {
@@ -93,7 +106,7 @@ function tx(el, key, vars) {
   el.dataset.i18n = key;
   if (vars) i18nVars.set(el, vars);
   else i18nVars.delete(el);
-  el.textContent = t(key, vars);
+  setText(el, t(key, vars));
   return el;
 }
 
@@ -107,7 +120,7 @@ function plain(el, text) {
 function applyI18n() {
   document.documentElement.lang = HTML_LANG[lang];
   document.title = t('docTitle');
-  for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n, i18nVars.get(el));
+  for (const el of document.querySelectorAll('[data-i18n]')) setText(el, t(el.dataset.i18n, i18nVars.get(el)));
   for (const el of document.querySelectorAll('[data-i18n-aria]')) el.setAttribute('aria-label', t(el.dataset.i18nAria));
   for (const el of document.querySelectorAll('[data-i18n-ph]')) el.placeholder = t(el.dataset.i18nPh);
   for (const b of document.querySelectorAll('[data-lang]')) b.setAttribute('aria-pressed', String(b.dataset.lang === lang));

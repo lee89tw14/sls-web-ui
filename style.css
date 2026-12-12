@@ -123,6 +123,11 @@ body:not(.signed-in) .signed { display: none !important; }
 .osd-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 12px; font-size: clamp(13.5px, 3.1cqi, 15px); color: var(--glass-ink-2); }
 .health { display: inline-flex; align-items: center; gap: 8px; min-height: 14px; font-weight: 600; white-space: nowrap; } /* one height whether it holds the lamp or the triangle */
 .health-text { text-box: trim-both cap alphabetic; }
+/* words beside an icon or inside a button, trimmed to their letters so they sit in the middle (app.js
+   puts a button's words in a span.t); the padding gives back the line's height to the lines around */
+.btn > span:not(.vh) { text-box: trim-both cap alphabetic; }
+.srv > span:not(.lamp) { text-box: trim-both cap alphabetic; padding: 3px 0; }
+.osd-top .up { text-box: trim-both cap alphabetic; padding: 2px 0; }
 .osd-top .up { white-space: nowrap; }
 .is-warn .health { color: var(--amber); }
 .up .k { margin-right: .35em; }
@@ -161,7 +166,7 @@ body:not(.signed-in) .signed { display: none !important; }
   .osd-bottom { flex-direction: column; align-items: flex-start; }
 }
 @container (max-width: 251px) {
-  .osd-top { flex-direction: column; align-items: flex-start; }
+  .osd-top { flex-direction: column; align-items: flex-start; gap: 6px; }
 }
 
 /* ---------- the list: every pair ---------- */
