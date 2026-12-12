@@ -1,5 +1,5 @@
 // Drives the UI in headless Chrome over the DevTools protocol (Node 22, no dependencies).
-// Usage: node verify/drive.mjs <phase>
+// Usage: npm run verify -- <phase>   (tsx runs it, because it imports the TypeScript sources)
 //   demo         ?demo=1: wall of live pairs, warning frame, the five URLs, copy, language switch,
 //                create and delete
 //   quality      ?demo=1 from 320 to 1366 px: no horizontal scroll, header items apart (Old UI link shown), tap targets of 44 px, contrast,
@@ -35,9 +35,9 @@ const IMAGE = process.env.IMAGE;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const q = JSON.stringify;
 const load = (file) => import(pathToFileURL(path.join(ROOT, file)));
-const { resolveConfig, pairUrls } = await load('lib.js');
-const { STRINGS } = await load('i18n.js');
-const { createDemoApi } = await load('demo.js');
+const { resolveConfig, pairUrls } = await load('src/lib.ts');
+const { STRINGS } = await load('src/i18n.ts');
+const { createDemoApi } = await load('src/demo.ts');
 
 async function launch() {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? '/tmp', 'sls-web-ui-chrome-'));

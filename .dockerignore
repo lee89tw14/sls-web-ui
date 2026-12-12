@@ -3,4 +3,6 @@
 docs
 verify
 README.md
-config.js
+node_modules
+dist
+public/config.js
