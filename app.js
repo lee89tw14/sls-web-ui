@@ -978,7 +978,11 @@ document.addEventListener('click', (e) => {
   else if (act === 'settings') openSettings();
   else if (act === 'logout') logout();
   const langButton = e.target.closest('[data-lang]');
-  if (langButton) setLang(langButton.dataset.lang);
+  if (langButton) {
+    setLang(langButton.dataset.lang);
+    // on a phone the pressed button hides; keep focus on the one that is left
+    if (document.activeElement === langButton && !langButton.offsetParent) langButton.parentElement.querySelector('[aria-pressed="false"]')?.focus();
+  }
 });
 
 // ---- Start ----

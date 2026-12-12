@@ -333,7 +333,13 @@ dialog form { margin: 0; }
   .app { font-size: 16px; line-height: 1.25; }
   .srv { font-size: 12.5px; line-height: 1.3; gap: 7px; }
   .srv .lamp { width: 8px; height: 8px; }
-  .tools { gap: 8px; }
+  .tools { flex: none; gap: 8px; }
+  /* the title gives way first; an ellipsis only on the narrowest phones */
+  .brand { flex: 1 1 auto; }
+  .app { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  /* language: one button that names the other language, instead of both side by side */
+  .lang button[aria-pressed="true"] { display: none; }
+  .lang button:first-child, .lang button:last-child { border-radius: 7px; }
   .tools .act-refresh, .tools .act-new, .tools .act-settings { display: none; }
   body:not(.signed-in) .tools .act-settings { display: inline-flex; width: 44px; padding: 0; }
   .tools .act-settings .lbl, .tools .act-logout .lbl { display: none; }
