@@ -281,10 +281,11 @@ const LAYOUT = `(() => {
   const clipped = [];
   for (const t of texts) {
     for (let e = t.el; e && e !== document.body; e = e.parentElement) {
-      const cs = getComputedStyle(e); if (!/hidden|clip|auto|scroll/.test(cs.overflowX + cs.overflowY)) continue;
+      const cs = getComputedStyle(e); const cx = /hidden|clip|auto|scroll/.test(cs.overflowX), cy = /hidden|clip|auto|scroll/.test(cs.overflowY);
+      if (!cx && !cy) continue;
       if (/auto|scroll/.test(cs.overflowY) && e.scrollHeight > e.clientHeight + 1) continue; // a scroller: text below the fold is fine
       const box = e.getBoundingClientRect(); const clamp = (cs.webkitLineClamp ?? 'none') !== 'none'; const ell = cs.textOverflow === 'ellipsis' || clamp;
-      const out = t.rects.some((r) => (!ell && (r.right > box.right + 1 || r.left < box.left - 1)) || (!clamp && (r.bottom > box.bottom + 1 || r.top < box.top - 1)));
+      const out = t.rects.some((r) => (cx && !ell && (r.right > box.right + 1 || r.left < box.left - 1)) || (cy && !clamp && (r.bottom > box.bottom + 1 || r.top < box.top - 1)));
       if (out) { clipped.push(t.s + ' [' + owner(t.el) + '] in ' + owner(e)); break; }
     }
   }
