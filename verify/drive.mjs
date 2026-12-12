@@ -17,7 +17,7 @@
 //   unreachable  IMAGE pointed at a closed port: sign-in note, retry view, demo link
 // Env: UI_URL (default http://127.0.0.1:28124/), API_URL (default http://127.0.0.1:8080),
 //   KEY_FILE (default verify/.key, never printed), IMAGE (container image for oldui and unreachable).
-// Results go to verify/results-<phase>.json; the exit code is 1 when a check fails.
+// Results go to $VERIFY_OUT (default verify/) as results-<phase>.json; the exit code is 1 when a check fails.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -195,6 +195,16 @@ const DRAWER = `(() => { const d = document.getElementById('drawer'); return { o
 const visible = (sel) => `[...document.querySelectorAll(${q(sel)})].find((el) => el.offsetParent !== null)`;
 const rowOf = (player) => `[...document.querySelectorAll('#list .row')].find((r) => r.dataset.player === ${q(player)})`;
 const tileOf = (player) => `[...document.querySelectorAll('#wall .tile')].find((t) => t.dataset.player === ${q(player)})`;
+// The DOM of each page region in a canonical form: attributes sorted (their order never shows), text nodes and
+// the whitespace between elements kept (it does show), comments dropped, the page's own origin written as ORIGIN
+// (it carries the port the page is served on). Used by the parity phase.
+const REGIONS = `(() => { const ser = (n) => { if (n.nodeType === 3) return JSON.stringify(n.data); if (n.nodeType !== 1) return '';
+    const attrs = [...n.attributes].map((a) => a.name + '=' + JSON.stringify(a.value)).sort().join(' ');
+    return '<' + n.localName + (attrs ? ' ' + attrs : '') + (n.localName === 'dialog' ? ' (open=' + n.open + ')' : '') + '>' + [...n.childNodes].map(ser).join('') + '</' + n.localName + '>'; };
+  const out = {}; for (const id of ['rack', 'banner', 'view', 'board', 'dock', 'scrim', 'drawer', 'dlg-new', 'dlg-settings', 'toast', 'announce']) {
+    const el = document.getElementById(id); out[id] = el ? ser(el).split(location.origin).join('ORIGIN') : null; }
+  out.html = document.documentElement.getAttribute('lang') + ' ' + document.body.className + ' ' + document.title;
+  return out; })()`;
 
 // Every text, aria-label, title and placeholder the page shows. Pair names are user data and are cut out;
 // the language buttons name their own language; toasts are transient.
@@ -1014,6 +1024,148 @@ const phases = {
     }
   },
 
+  // Pixel parity: the same states of the page, rendered from fixed data and a frozen clock, saved as PNGs to
+  // PARITY_OUT. With PARITY_BASE set, every PNG must equal the one of the same name there, pixel for pixel.
+  async parity(p, out, check) {
+    const dir = process.env.PARITY_OUT;
+    if (!dir) throw new Error('set PARITY_OUT to the directory for the screenshots');
+    fs.mkdirSync(dir, { recursive: true });
+    const base = process.env.PARITY_BASE;
+    const stand = stressApi();
+    const first = new Map(); // every URL keeps its first answer, so a later poll changes nothing
+    const answer = (url) => { if (!first.has(url)) first.set(url, stand(url)); return first.get(url); };
+    let down = false;
+    const cors = [{ name: 'Access-Control-Allow-Origin', value: '*' }, { name: 'Access-Control-Allow-Headers', value: 'Authorization, Content-Type' },
+      { name: 'Access-Control-Allow-Methods', value: 'GET, POST, DELETE, OPTIONS' }, { name: 'Content-Type', value: 'application/json' }];
+    const reply = (method, params) => p.send(method, params).catch((e) => { if (!/Invalid InterceptionId/.test(e.message)) throw e; });
+    p.on('Fetch.requestPaused', ({ requestId, request }) => {
+      if (down) return reply('Fetch.failRequest', { requestId, errorReason: 'ConnectionRefused' });
+      if (request.method === 'OPTIONS') return reply('Fetch.fulfillRequest', { requestId, responseCode: 204, responseHeaders: cors });
+      const body = answer(request.url);
+      if (!body) return reply('Fetch.continueRequest', { requestId });
+      reply('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: cors, body: Buffer.from(JSON.stringify(body)).toString('base64') });
+    });
+    await p.send('Fetch.enable', { patterns: ['*/health', '*/api/stream-ids*', '*/stats/*'].map((urlPattern) => ({ urlPattern, requestStage: 'Request' })) });
+    await p.send('Page.setBypassCSP', { enabled: true });
+    await p.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+      const T = Date.UTC(2026, 11, 12, 3, 4, 5); const R = Date;
+      class D extends R { constructor(...a) { if (a.length) super(...a); else super(T); } static now() { return T; } }
+      window.Date = D;
+      document.addEventListener('DOMContentLoaded', () => { const s = document.createElement('style');
+        s.textContent = '*, *::before, *::after { caret-color: transparent !important; }'; document.head.append(s); });
+    })();` });
+    await p.media([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+
+    const open = async (w, lang, key) => {
+      await p.goto(BASE);
+      await p.evaluate(`localStorage.clear(); localStorage.setItem('sls-ui.lang', ${q(lang)}); ${key ? `localStorage.setItem('sls-ui.api-key', 'parity');` : ''} true`);
+      await p.goto(BASE);
+    };
+    // PARITY_PARTIAL=1: a build whose wall and list are not done yet; wait for the first poll only.
+    const board = async () => {
+      await p.waitFor(process.env.PARITY_PARTIAL ? 'document.getElementById("updated").textContent !== ""'
+        : 'document.querySelectorAll("#wall .tile").length === 3 && document.querySelectorAll("#list .row").length === 5'
+        + ' && document.getElementById("updated").textContent !== "" && [...document.querySelectorAll("#wall .tile .big")].every((b) => b.textContent.trim() !== "")', 15000);
+      await sleep(300);
+    };
+    const shot = async (name, full = false) => {
+      await p.evaluate('document.activeElement?.blur?.(); true');
+      await sleep(250);
+      // a capture counts once two in a row agree: a first frame can still be mid-raster
+      let data = (await p.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: full })).data;
+      for (let tries = 0; tries < 8; tries++) {
+        await sleep(200);
+        const again = (await p.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: full })).data;
+        if (again === data) break;
+        data = again;
+      }
+      const file = `${name}.png`;
+      const buf = Buffer.from(data, 'base64');
+      fs.writeFileSync(path.join(dir, file), buf);
+      const dom = await p.evaluate(REGIONS);
+      fs.writeFileSync(path.join(dir, `${name}.dom.json`), JSON.stringify(dom, null, 1));
+      if (!base) return;
+      const wantDom = path.join(base, `${name}.dom.json`);
+      if (fs.existsSync(wantDom)) {
+        const was = JSON.parse(fs.readFileSync(wantDom, 'utf8'));
+        for (const region of Object.keys(was)) {
+          const a = was[region] ?? ''; const b = dom[region] ?? '';
+          let i = 0; while (i < a.length && a[i] === b[i]) i++;
+          check(`${name}: ${region} has the same DOM`, a === b, a === b ? undefined : { at: i, base: a.slice(Math.max(0, i - 120), i + 200), now: b.slice(Math.max(0, i - 120), i + 200) });
+        }
+      }
+      const want = path.join(base, file);
+      if (!fs.existsSync(want)) return check(`${name}: matches the baseline`, false, 'no baseline file');
+      const a = decodePng(fs.readFileSync(want)); const b = decodePng(buf);
+      if (a.w !== b.w || a.h !== b.h || a.ch !== b.ch) return check(`${name}: matches the baseline`, false, { base: [a.w, a.h], now: [b.w, b.h] });
+      // Chrome's raster of an unchanged page is not exact: re-runs on the same build differ on a few edge pixels of
+      // rounded shapes by up to 12 levels per channel. A pixel counts as different above 24 levels.
+      let diff = 0; let faint = 0;
+      for (let i = 0; i < a.px.length; i += a.ch) {
+        let d = 0; for (let k = 0; k < a.ch; k++) d = Math.max(d, Math.abs(a.px[i + k] - b.px[i + k]));
+        if (d > 24) diff++; else if (d > 0) faint++;
+      }
+      check(`${name}: matches the baseline`, diff === 0, `${diff} pixels differ (${faint} more within 24 levels)`);
+    };
+
+    // PARITY_ONLY=settings,new runs those states only. Every state runs on its own: one that fails to
+    // reach its view is recorded and the next state starts from a fresh page.
+    const only = process.env.PARITY_ONLY ? process.env.PARITY_ONLY.split(',') : null;
+    const state = async (name, steps) => {
+      if (only && !only.some((s) => name.endsWith(`-${s}`))) return;
+      try { await steps(); out.shots.push(name); } catch (e) { check(`${name}: reached`, false, String(e.message ?? e).slice(0, 300)); }
+      down = false;
+    };
+    const signedIn = async (w, lang) => { await open(w, lang, true); await board(); };
+    out.shots = [];
+    for (const [w, h, mobile] of [[390, 844, true], [1366, 900, false]]) {
+      await p.viewport(w, h, mobile);
+      for (const lang of ['zh', 'en']) {
+        const at = `${w}-${lang}`;
+        await state(`${at}-signin`, async () => {
+          await open(w, lang, false);
+          await p.waitFor('!!document.querySelector("#sign-in") && document.getElementById("srv").dataset.state !== "wait"');
+          await shot(`${at}-signin`);
+        });
+        await state(`${at}-board`, async () => { await signedIn(w, lang); await shot(`${at}-board`, true); });
+        await state(`${at}-drawer`, async () => {
+          await signedIn(w, lang);
+          await openDrawerOf(p, 'document.querySelectorAll("#list .row")[0]');
+          await shot(`${at}-drawer`);
+        });
+        await state(`${at}-confirm`, async () => {
+          await signedIn(w, lang);
+          await openDrawerOf(p, 'document.querySelectorAll("#list .row")[0]');
+          await p.click('document.querySelector("[data-del]")');
+          await p.waitFor('!!document.querySelector(".confirm")');
+          await shot(`${at}-confirm`);
+        });
+        await state(`${at}-settings`, async () => {
+          await signedIn(w, lang);
+          await p.click(visible('[data-act=settings]'));
+          await p.waitFor('document.getElementById("dlg-settings").open');
+          await sleep(300);
+          await shot(`${at}-settings`);
+        });
+        await state(`${at}-new`, async () => {
+          await signedIn(w, lang);
+          await p.click(visible('[data-act=new]'));
+          await p.waitFor('document.getElementById("dlg-new").open');
+          await sleep(300);
+          await shot(`${at}-new`);
+        });
+        await state(`${at}-unreachable`, async () => {
+          down = true;
+          await open(w, lang, true);
+          await p.waitFor('!!document.querySelector("#unreachable") && document.getElementById("srv").dataset.state !== "wait"', 20000);
+          await sleep(300);
+          await shot(`${at}-unreachable`);
+        });
+      }
+    }
+    if (!only) check('every state was captured', out.shots.length === 28, out.shots);
+  },
+
   async unreachable(p, out, check) {
     if (!IMAGE) throw new Error('set IMAGE to the sls-web-ui image to test');
     // A port that was free a moment ago: connection refused, as for an sls that is down.
@@ -1047,6 +1199,8 @@ const phases = {
 };
 
 const phase = process.argv[2];
+const OUT_DIR = process.env.VERIFY_OUT ?? VERIFY; // where results-<phase>.json and fail-<phase>.png go
+fs.mkdirSync(OUT_DIR, { recursive: true });
 if (!phases[phase]) throw new Error(`unknown phase ${phase}; one of ${Object.keys(phases).join(', ')}`);
 const page = await launch();
 const out = { phase, at: new Date().toISOString(), checks: {} };
@@ -1060,7 +1214,7 @@ try {
 } catch (e) {
   failures.push('exception');
   out.error = String(e.stack ?? e);
-  try { await page.send('Page.captureScreenshot', { format: 'png' }).then(({ data }) => fs.writeFileSync(path.join(VERIFY, `fail-${phase}.png`), Buffer.from(data, 'base64'))); } catch { /* best effort */ }
+  try { await page.send('Page.captureScreenshot', { format: 'png' }).then(({ data }) => fs.writeFileSync(path.join(OUT_DIR, `fail-${phase}.png`), Buffer.from(data, 'base64'))); } catch { /* best effort */ }
 } finally {
   try { out.pageEvents ??= await page.evaluate('window.__events ?? []'); } catch { /* page gone */ }
   out.console = page.consoleLines;
@@ -1069,6 +1223,6 @@ try {
 out.ok = failures.length === 0;
 out.failures = failures;
 const text = JSON.stringify(out, null, 2).split(key()).join('<redacted>');
-fs.writeFileSync(path.join(VERIFY, `results-${phase}.json`), text);
+fs.writeFileSync(path.join(OUT_DIR, `results-${phase}.json`), text);
 console.log(text);
 process.exit(out.ok ? 0 : 1);
