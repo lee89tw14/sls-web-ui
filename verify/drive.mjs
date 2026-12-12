@@ -22,6 +22,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 
 const VERIFY = path.dirname(new URL(import.meta.url).pathname);
@@ -296,7 +297,7 @@ const ROW_ALIGN = `(() => {
   if (getComputedStyle(document.querySelector('.cols') ?? document.body).display !== 'none' || rows.length < 2) return [];
   const edge = (sel, side) => rows.map((r) => { const e = r.querySelector(sel); return e && e.getClientRects().length ? Math.round(e.getBoundingClientRect()[side]) : null; });
   const out = [];
-  for (const [sel, side] of [['.c-br .v', 'left'], ['.c-rtt .cap', 'left'], ['.c-drop .cap', 'left'], ['.c-rtt .v', 'right'], ['.c-drop .v', 'right']]) {
+  for (const [sel, side] of [['.c-br .v', 'left'], ['.c-up .cap', 'left'], ['.c-rtt .cap', 'left'], ['.c-drop .cap', 'left'], ['.c-up .v', 'right'], ['.c-rtt .v', 'right'], ['.c-drop .v', 'right']]) {
     const xs = edge(sel, side).filter((x) => x != null); if (new Set(xs).size > 1) out.push(sel + ' ' + side + ' ' + xs.join('/'));
   }
   return out; })()`;
@@ -327,8 +328,7 @@ function stressApi() {
     return null;
   };
 }
-// Text sits in the vertical middle of its box: the URL in its frame, the row label and Copy against that
-// frame, the name strip under each monitor (unselected: the dark band below the screen).
+// Text sits in the vertical middle of its box: the URL in its frame, the row label and Copy against that frame.
 const VCENTER = `(() => { const out = []; const mid = (r) => (r.top + r.bottom) / 2;
   const textBox = (e) => { const g = document.createRange(); g.selectNodeContents(e); const rs = [...g.getClientRects()].filter((r) => r.width > 0);
     return { top: Math.min(...rs.map((r) => r.top)), bottom: Math.max(...rs.map((r) => r.bottom)) }; };
@@ -340,9 +340,44 @@ const VCENTER = `(() => { const out = []; const mid = (r) => (r.top + r.bottom) 
     const beside = (r) => r.top < box.bottom - 2 && r.bottom > box.top + 2;
     const label = row.querySelector('.clabel'); if (beside(label.getBoundingClientRect())) off(k + ' label', textBox(label), box);
     const copy = row.querySelector('.copy').getBoundingClientRect(); if (beside(copy)) off(k + ' Copy', copy, box); }
-  for (const t of document.querySelectorAll('#wall .tile-live:not(.is-selected)')) { // the dark band from the screen's foot to the tile's
-    const band = { top: t.querySelector('.screen').getBoundingClientRect().bottom, bottom: t.getBoundingClientRect().bottom };
-    off('strip ' + t.querySelector('.name').textContent.slice(0, 12), textBox(t.querySelector('.name')), band); }
+  // the name under each monitor is measured by its ink (INK_ITEMS): its box is trimmed to the letters
+  return out; })()`;
+// PNG screenshots decoded with node:zlib only (8-bit RGB/RGBA, not interlaced: what Chrome writes).
+function decodePng(buf) {
+  let p = 8; const idat = []; let w, h, type;
+  while (p < buf.length) { const len = buf.readUInt32BE(p); const kind = buf.toString('latin1', p + 4, p + 8); const data = buf.subarray(p + 8, p + 8 + len);
+    if (kind === 'IHDR') { w = data.readUInt32BE(0); h = data.readUInt32BE(4); type = data[9]; if (data[8] !== 8 || data[12] !== 0) throw new Error('unsupported PNG'); }
+    if (kind === 'IDAT') idat.push(data); p += 12 + len; }
+  const ch = type === 6 ? 4 : 3; const raw = zlib.inflateSync(Buffer.concat(idat)); const stride = w * ch; const px = Buffer.alloc(h * stride);
+  for (let y = 0; y < h; y++) { const f = raw[y * (stride + 1)]; const src = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    for (let x = 0; x < stride; x++) { const a = x >= ch ? px[y * stride + x - ch] : 0, b = y ? px[(y - 1) * stride + x] : 0, c = x >= ch && y ? px[(y - 1) * stride + x - ch] : 0;
+      const pa = Math.abs(b - c), pb = Math.abs(a - c), pc = Math.abs(a + b - 2 * c);
+      const pred = f === 0 ? 0 : f === 1 ? a : f === 2 ? b : f === 3 ? (a + b) >> 1 : (pa <= pb && pa <= pc ? a : pb <= pc ? b : c);
+      px[y * stride + x] = (src[x] + pred) & 255; } }
+  return { w, h, ch, px };
+}
+// Where the ink of a text sits inside its box: rows holding pixels of the text's colour, inside the
+// box minus `inset` css px (borders and outlines drawn in the same colour). Returns css px from the
+// box's middle (+ = low), or null when no ink is found.
+function inkOffset(img, dpr, item, inset = 2.5) {
+  const x0 = Math.ceil((item.l + inset) * dpr), x1 = Math.floor((item.r - inset) * dpr), y0 = Math.ceil((item.t + inset) * dpr), y1 = Math.floor((item.b - inset) * dpr);
+  let top = -1, bottom = -1;
+  for (let y = Math.max(0, y0); y < Math.min(img.h, y1); y++) for (let x = Math.max(0, x0); x < Math.min(img.w, x1); x++) {
+    const i = (y * img.w + x) * img.ch; if (Math.abs(img.px[i] - item.rgb[0]) + Math.abs(img.px[i + 1] - item.rgb[1]) + Math.abs(img.px[i + 2] - item.rgb[2]) < 90) { if (top < 0) top = y; bottom = y; break; } }
+  if (top < 0) return null;
+  return ((top / dpr - item.t) - (item.b - (bottom + 1) / dpr)) / 2;
+}
+// Boxes whose text should sit in their middle, with the text colour: list state pills, amber badges,
+// Copy and Delete buttons, the name under each monitor (in the dark band).
+const INK_ITEMS = `(() => { const out = []; const rgb = (c) => c.match(/\\d+/g).slice(0, 3).map(Number);
+  const add = (what, e, box = e.getBoundingClientRect(), color = getComputedStyle(e).color) => { if (!e.offsetParent || !box.width || box.top < 0 || box.bottom > innerHeight) return;
+    const hit = document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2); if (!hit || !(e.contains(hit) || hit.contains(e) || e.closest('.tile')?.contains(hit))) return; // covered by a panel, header or dock
+    out.push({ what: what + ' ' + e.textContent.trim().slice(0, 14), l: box.left, r: box.right, t: box.top, b: box.bottom, rgb: rgb(color) }); };
+  document.querySelectorAll('#list .row').forEach((r) => { const s = r.querySelector('.r-state'); if (getComputedStyle(s).borderRadius !== '0px') add('pill', s); });
+  document.querySelectorAll('#list .c-n.over .v').forEach((e) => add('badge', e));
+  document.querySelectorAll('#drawer.open .copy, #drawer.open [data-del]').forEach((e) => add('button', e));
+  document.querySelectorAll('#wall .tile-live:not(.is-selected)').forEach((t) => { const n = t.querySelector('.name'); const s = t.querySelector('.screen').getBoundingClientRect(), tb = t.getBoundingClientRect(), nb = n.getBoundingClientRect();
+    add('strip', n, { left: nb.left, right: nb.right, top: s.bottom, bottom: tb.bottom, width: nb.width }); });
   return out; })()`;
 // Live tiles of one width have the same lines, whatever their numbers: equal top and bottom line heights.
 const TILE_SAME = `(() => { const tiles = [...document.querySelectorAll('#wall .tile-live')]; const out = [];
@@ -564,6 +599,34 @@ const phases = {
       check(`${w}px: the header shows Old UI from 420 px up`, header === (w >= 420), { header });
       await p.press('Escape', 'Escape', 27);
       await p.waitFor(`!document.getElementById('dlg-settings').open`);
+    }
+    // Ink: in screenshots at 2x, the text of pills, badges, buttons and name strips sits within 1.5 css px of its box's
+    // middle (lowercase without descenders sits a little low by nature; more than that is visible)
+    out.ink = {};
+    const inkCheck = async (name) => {
+      const items = await p.evaluate(INK_ITEMS);
+      const { data } = await p.send('Page.captureScreenshot', { format: 'png' });
+      const img = decodePng(Buffer.from(data, 'base64'));
+      const off = items.map((it) => ({ what: it.what, off: inkOffset(img, 2, it) }));
+      out.ink[name] = off.map((o) => `${o.what} ${o.off == null ? 'no ink' : o.off.toFixed(2)}`);
+      const bad = off.filter((o) => o.off == null || Math.abs(o.off) > 1.5).map((o) => `${o.what} ${o.off == null ? 'no ink found' : (o.off > 0 ? 'low ' : 'high ') + Math.abs(o.off).toFixed(1) + ' px'}`);
+      check(`${name}: text ink sits in the middle of pills, badges, buttons and name strips`, items.length > 0 && bad.length === 0, bad.length ? bad : 'nothing measured');
+    };
+    for (const w of [360, 390, 811, 1366]) {
+      await p.viewport(w, w < 600 ? 800 : 900, w < 900, 2);
+      await p.goto(BASE);
+      await p.waitFor('document.querySelectorAll("#wall .tile").length === 3 && document.querySelectorAll("#list .row").length === 5', 15000);
+      await sleep(5500);
+      for (const lang of ['zh', 'en']) {
+        await setLang(p, lang);
+        await p.evaluate(`document.querySelector('#list').scrollIntoView()`); await sleep(300);
+        await inkCheck(`${w}px ${lang} list ink`);
+        await p.evaluate(`window.scrollTo(0, 0)`); await sleep(300);
+        await inkCheck(`${w}px ${lang} wall ink`);
+        await openDrawerOf(p, `document.querySelectorAll("#list .row")[0]`);
+        await inkCheck(`${w}px ${lang} panel ink`);
+        await closeDrawer(p);
+      }
     }
   },
 
