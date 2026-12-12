@@ -4,6 +4,8 @@
 //                create and delete
 //   quality      ?demo=1 from 320 to 1366 px: no horizontal scroll, header items apart (Old UI link shown), tap targets of 44 px, contrast,
 //                visible focus, reduced motion, no request to another origin
+//   stress       stand-in sls with the widest numbers and long names, 280 to 1920 px: no text overlaps
+//                or is cut off, no text under 11 px, list numbers line up, tap targets, header apart
 //   live         real sls: sign-in, a pair created here goes live, its sparkline grows, drawer numbers
 //                and URLs, copy, language switch, delete, log out. Needs ffmpeg.
 //   special      real sls: HTML in a description and IDs that need URL encoding
@@ -58,8 +60,10 @@ async function launch() {
   const pending = new Map();
   const consoleLines = [];
   const requests = new Map(); // requestId -> method and URL, to name failed requests
+  const listeners = new Map(); // CDP event name -> handler, for phases that answer requests themselves
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
+    if (msg.method && listeners.has(msg.method)) listeners.get(msg.method)(msg.params);
     if (msg.id && pending.has(msg.id)) {
       const { resolve, reject } = pending.get(msg.id);
       pending.delete(msg.id);
@@ -106,6 +110,7 @@ async function launch() {
     send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: dpr, mobile });
   return {
     consoleLines, evaluate, waitFor, viewport, send,
+    on: (method, fn) => listeners.set(method, fn),
     async close() {
       try { ws.close(); } catch { /* gone */ }
       const exited = new Promise((resolve) => proc.once('exit', resolve));
@@ -230,6 +235,104 @@ const HEADER_CLASH = `(() => {
   return out; })()`;
 // Show the Old UI link whatever the config says, so the header is measured at its fullest.
 const SHOW_OLD_UI = `(() => { const a = document.getElementById('old-ui'); a.hidden = false; a.href = 'http://127.0.0.1:8124/'; })()`;
+// Text that collides or is cut off. Every visible text node is measured line by line; a node hidden
+// behind another layer (header, dock, drawer, dialog) is skipped. Clipped: text runs past an ancestor
+// that hides overflow, unless that ancestor ends the text with an ellipsis. Also: text under 11 px.
+const LAYOUT = `(() => {
+  // a layer: the nearest fixed or sticky box, or an open dialog; anything in another layer may cover text on purpose
+  const layerOf = (el) => { for (let e = el; e && e !== document.body; e = e.parentElement) { if (e.tagName === 'DIALOG' || /fixed|sticky/.test(getComputedStyle(e).position)) return e; } return document.body; };
+  const owner = (el) => (el.id ? '#' + el.id : el.tagName.toLowerCase() + '.' + String(el.className.baseVal ?? el.className).trim().split(/\\s+/).join('.')).slice(0, 40);
+  const texts = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const el = n.parentElement; const s = n.textContent.trim();
+    if (!s || !el || el.closest('.vh, [hidden], noscript, template, .toast:not(.show)')) continue;
+    const cs = getComputedStyle(el); if (cs.visibility === 'hidden' || cs.display === 'none') continue;
+    const range = document.createRange(); range.selectNodeContents(n);
+    // a font's content area can be taller than its line; measure the line box, which is what the layout spaces
+    const lh = parseFloat(cs.lineHeight);
+    const rects = [...range.getClientRects()].filter((r) => r.width > 0.5 && r.height > 0.5)
+      .map((r) => (lh && lh < r.height ? new DOMRect(r.left, r.top + (r.height - lh) / 2, r.width, lh) : r));
+    if (!rects.length) continue;
+    const layer = layerOf(el);
+    const seen = rects.filter((r) => { const x = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1), y = Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1);
+      if (r.bottom < 0 || r.top > innerHeight) return true; const hit = document.elementFromPoint(x, y); return !hit || layerOf(hit) === layer; });
+    if (!seen.length) continue;
+    texts.push({ n, el, layer, s: s.slice(0, 24), rects: seen, size: parseFloat(cs.fontSize) });
+  }
+  const onScreen = (r) => r.bottom > 0 && r.top < innerHeight;
+  // the part of a text line that can be seen: cut to every ancestor that hides overflow (an ellipsis ends there)
+  const visiblePart = (el, r) => { let { left, right, top, bottom } = r;
+    for (let e = el; e && e !== document.body; e = e.parentElement) { const cs = getComputedStyle(e);
+      if (/hidden|clip/.test(cs.overflowX)) { const b = e.getBoundingClientRect(); left = Math.max(left, b.left); right = Math.min(right, b.right); }
+      if (/hidden|clip/.test(cs.overflowY)) { const b = e.getBoundingClientRect(); top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom); } }
+    return { left, right, top, bottom }; };
+  for (const t of texts) t.vis = t.rects.map((r) => visiblePart(t.el, r));
+  const clash = [];
+  for (let i = 0; i < texts.length; i++) for (let j = i + 1; j < texts.length; j++) {
+    const a = texts[i], b = texts[j];
+    if (a.layer !== b.layer) continue; // the header, dock, drawer and dialogs sit over the page on purpose
+    for (const r of a.vis) for (const o of b.vis) {
+      const w = Math.min(r.right, o.right) - Math.max(r.left, o.left), h = Math.min(r.bottom, o.bottom) - Math.max(r.top, o.top);
+      if (w > 1 && h > 2) clash.push(a.s + ' [' + owner(a.el) + '] x ' + b.s + ' [' + owner(b.el) + ']');
+    }
+  }
+  const clipped = [];
+  for (const t of texts) {
+    for (let e = t.el; e && e !== document.body; e = e.parentElement) {
+      const cs = getComputedStyle(e); if (!/hidden|clip|auto|scroll/.test(cs.overflowX + cs.overflowY)) continue;
+      if (/auto|scroll/.test(cs.overflowY) && e.scrollHeight > e.clientHeight + 1) continue; // a scroller: text below the fold is fine
+      const box = e.getBoundingClientRect(); const clamp = (cs.webkitLineClamp ?? 'none') !== 'none'; const ell = cs.textOverflow === 'ellipsis' || clamp;
+      const out = t.rects.some((r) => (!ell && (r.right > box.right + 1 || r.left < box.left - 1)) || (!clamp && (r.bottom > box.bottom + 1 || r.top < box.top - 1)));
+      if (out) { clipped.push(t.s + ' [' + owner(t.el) + '] in ' + owner(e)); break; }
+    }
+  }
+  const tiny = [...new Set(texts.filter((t) => t.size < 11).map((t) => t.s + ' ' + t.size + 'px'))];
+  return { clash: [...new Set(clash)].slice(0, 10), clipped: [...new Set(clipped)].slice(0, 10), tiny: tiny.slice(0, 10) };
+})()`;
+// Phone list: the numbers of every live row line up in the same columns.
+const ROW_ALIGN = `(() => {
+  const rows = [...document.querySelectorAll('#list .row:not(.is-off)')];
+  if (getComputedStyle(document.querySelector('.cols') ?? document.body).display !== 'none' || rows.length < 2) return [];
+  const edge = (sel, side) => rows.map((r) => { const e = r.querySelector(sel); return e && e.getClientRects().length ? Math.round(e.getBoundingClientRect()[side]) : null; });
+  const out = [];
+  for (const [sel, side] of [['.c-br .v', 'left'], ['.c-rtt .cap', 'left'], ['.c-drop .cap', 'left'], ['.c-rtt .v', 'right'], ['.c-drop .v', 'right']]) {
+    const xs = edge(sel, side).filter((x) => x != null); if (new Set(xs).size > 1) out.push(sel + ' ' + side + ' ' + xs.join('/'));
+  }
+  return out; })()`;
+// Stand-in sls answers with numbers at their widest: five- and seven-digit counts, RTT over a second,
+// 277 hours of uptime, a long CJK name and a long name with no space to break at.
+function stressApi() {
+  const pairs = [
+    { description: '手機 IRL（SRTLA）超長名稱：東京都新宿區西新宿四丁目八番四十一號前', publisher: 'live_aaaaaaaaaaaaaaa1', player: 'play_aaaaaaaaaaaaaaa1' },
+    { description: 'OBS-main-machine-with-a-very-long-unbroken-name-0123456789', publisher: 'live_bbbbbbbbbbbbbbb2', player: 'play_bbbbbbbbbbbbbbb2' },
+    { description: '三位數', publisher: 'live_ccccccccccccccc3', player: 'play_ccccccccccccccc3' },
+    { description: '備用', publisher: 'live_ddddddddddddddd4', player: 'play_ddddddddddddddd4' },
+    { description: '', publisher: 'live_eeeeeeeeeeeeeee5', player: 'play_eeeeeeeeeeeeeee5' },
+  ];
+  let dropped = 9876543;
+  const stats = {
+    play_aaaaaaaaaaaaaaa1: () => ({ bitrate: 48765, throughput: 51234, rtt: 1234.5, dropped_pkts: (dropped += 7), uptime: 999999, latency: 2000, buffer: 12345,
+      peers: [1, 2, 3, 4].map((i) => ({ connection_id: `c0ffee0${i}`, bitrate: 12191, throughput: 12808, jitter: 123.4, uptime: 999999 })) }),
+    play_bbbbbbbbbbbbbbb2: () => ({ bitrate: 12345, throughput: 12720, rtt: 0.2, dropped_pkts: 0, uptime: 59, latency: 500, buffer: 470 }),
+    play_ccccccccccccccc3: () => ({ bitrate: 999, throughput: 1029, rtt: 99.9, dropped_pkts: 999, uptime: 3599, latency: 120, buffer: 999 }),
+  };
+  return (url) => {
+    const u = new URL(url);
+    if (u.pathname.endsWith('/health')) return { service: 'srt-live-server', status: 'ok', version: '1.5.4' };
+    if (u.pathname.endsWith('/api/stream-ids')) return { status: 'success', data: pairs };
+    const player = decodeURIComponent(u.pathname.split('/stats/')[1] ?? '');
+    if (stats[player]) return { status: 'ok', publisher: stats[player]() };
+    if (pairs.some((p) => p.player === player)) return { status: 'ok', message: 'Publisher is currently not streaming' };
+    return null;
+  };
+}
+// Live tiles of one width have the same lines, whatever their numbers: equal top and bottom line heights.
+const TILE_SAME = `(() => { const tiles = [...document.querySelectorAll('#wall .tile-live')]; const out = [];
+  for (const sel of ['.osd-top', '.osd-bottom']) { const hs = tiles.map((t) => Math.round(t.querySelector(sel).getBoundingClientRect().height));
+    if (new Set(hs).size > 1) out.push(sel + ' ' + hs.join('/')); }
+  return out; })()`;
+const STRESS_WIDTHS = [280, 320, 360, 375, 390, 412, 430, 540, 600, 768, 900, 1024, 1180, 1366, 1920];
 const SMALL_TARGETS = `(() => { const out = [];
   for (const el of document.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')) {
     if (el.closest('[hidden], .vh') || el.disabled) continue;
@@ -380,6 +483,68 @@ const phases = {
     check('with no pair at all, the list says how to create one', out.emptyList === STRINGS.zh.emptyList, out.emptyList);
     out.oldUi = await p.evaluate('({ hidden: document.getElementById("old-ui").hidden, legacyUiPort: window.SLS_UI_CONFIG?.legacyUiPort ?? null })');
     check('no Old UI link without legacyUiPort', out.oldUi.hidden === true || !!out.oldUi.legacyUiPort, out.oldUi);
+  },
+
+  async stress(p, out, check) {
+    // sls answers come from stressApi(): the page runs its real code on the widest numbers
+    const answer = stressApi();
+    const cors = [{ name: 'Access-Control-Allow-Origin', value: '*' }, { name: 'Access-Control-Allow-Headers', value: 'Authorization, Content-Type' },
+      { name: 'Access-Control-Allow-Methods', value: 'GET, POST, DELETE, OPTIONS' }, { name: 'Content-Type', value: 'application/json' }];
+    p.on('Fetch.requestPaused', ({ requestId, request }) => {
+      if (request.method === 'OPTIONS') return p.send('Fetch.fulfillRequest', { requestId, responseCode: 204, responseHeaders: cors });
+      const body = answer(request.url);
+      if (!body) return p.send('Fetch.continueRequest', { requestId });
+      p.send('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: cors, body: Buffer.from(JSON.stringify(body)).toString('base64') });
+    });
+    await p.send('Fetch.enable', { patterns: ['*/health', '*/api/stream-ids*', '*/stats/*'].map((urlPattern) => ({ urlPattern, requestStage: 'Request' })) });
+    await p.goto(BASE);
+    await p.evaluate(`localStorage.setItem('sls-ui.api-key', 'stress')`);
+    out.views = {};
+    const measure = async (name) => {
+      const v = { layout: await p.evaluate(LAYOUT), overflow: await p.evaluate(OVERFLOW), header: await p.evaluate(HEADER_CLASH), align: await p.evaluate(ROW_ALIGN), tiles: await p.evaluate(TILE_SAME), small: await p.evaluate(SMALL_TARGETS) };
+      out.views[name] = v;
+      if (process.env.STRESS_SHOTS) {
+        const { data } = await p.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: !name.includes('drawer') });
+        fs.writeFileSync(path.join(process.env.STRESS_SHOTS, name.replace(/\s+/g, '-') + '.png'), Buffer.from(data, 'base64'));
+      }
+      check(`${name}: no text overlaps other text`, v.layout.clash.length === 0, v.layout.clash);
+      check(`${name}: no text is cut off`, v.layout.clipped.length === 0, v.layout.clipped);
+      check(`${name}: no text under 11 px`, v.layout.tiny.length === 0, v.layout.tiny);
+      check(`${name}: no horizontal scroll`, v.overflow.scrollWidth <= v.overflow.vw && v.overflow.over.length === 0, v.overflow);
+      check(`${name}: header items do not touch`, v.header.length === 0, v.header);
+      check(`${name}: list numbers line up across rows`, v.align.length === 0, v.align);
+      check(`${name}: live tiles have the same lines`, v.tiles.length === 0, v.tiles);
+      check(`${name}: tap targets at least 44 px`, v.small.length === 0, v.small);
+    };
+    for (const w of STRESS_WIDTHS) {
+      await p.viewport(w, w < 600 ? 800 : 900, w < 900);
+      await p.goto(BASE);
+      await p.waitFor('document.querySelectorAll("#wall .tile").length === 3 && document.querySelectorAll("#list .row").length === 5', 15000);
+      await p.evaluate(SHOW_OLD_UI);
+      await sleep(5500); // a second poll: the drop counter grew, so dropped is flagged too
+      for (const lang of ['zh', 'en']) {
+        await setLang(p, lang);
+        await measure(`${w}px ${lang} board`);
+        for (const [i, who] of [[0, 'widest'], [1, 'long name']]) {
+          await openDrawerOf(p, `document.querySelectorAll("#list .row")[${i}]`);
+          await measure(`${w}px ${lang} drawer ${who}`);
+          await closeDrawer(p);
+        }
+      }
+      // Settings: the Old UI link is there at every width (the header drops it on narrow phones)
+      await p.click(visible('.act-settings'));
+      await p.waitFor(`document.getElementById('dlg-settings').open`);
+      await sleep(200);
+      await measure(`${w}px en settings`);
+      const link = await p.evaluate(`(() => { const a = document.getElementById('set-oldui-link'); const r = a.getBoundingClientRect(); return { shown: !!a.offsetParent, href: a.href, h: Math.round(r.height) }; })()`);
+      const header = await p.evaluate(`!!document.getElementById('old-ui').offsetParent`);
+      const close = await p.evaluate(`(() => { const r = document.getElementById('set-close').getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), vh: innerHeight }; })()`);
+      check(`${w}px: the Settings close button is on screen without scrolling`, close.top >= 0 && close.bottom <= close.vh, close);
+      check(`${w}px: Settings links to the old UI`, link.shown && link.href === 'http://127.0.0.1:8124/' && link.h >= 44, link);
+      check(`${w}px: the header shows Old UI from 420 px up`, header === (w >= 420), { header });
+      await p.press('Escape', 'Escape', 27);
+      await p.waitFor(`!document.getElementById('dlg-settings').open`);
+    }
   },
 
   async quality(p, out, check) {

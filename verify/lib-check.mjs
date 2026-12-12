@@ -119,7 +119,8 @@ assert.equal(fmt.num(null), '–');
 assert.equal(fmt.clock(new Date(2026, 11, 12, 9, 5, 14)), '09:05:14');
 assert.deepEqual(uptimeParts(4320), { h: 1, m: 12, s: 0 });
 assert.deepEqual(uptimeParts(44.9), { h: 0, m: 0, s: 44 });
-assert.deepEqual(['1 小時 12 分', '1h 12m'], LANGS.map((l) => translate(l, 'upHM', { h: 1, m: 12 })));
+// a number stays on one line with its unit (no-break space)
+assert.deepEqual(['1\u00a0小時 12\u00a0分', '1h 12m'], LANGS.map((l) => translate(l, 'upHM', { h: 1, m: 12 })));
 
 // ---- strings: both languages complete, same placeholders, no Chinese left in English ----
 assert.deepEqual(LANGS, ['zh', 'en']);
