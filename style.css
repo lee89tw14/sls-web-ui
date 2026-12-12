@@ -260,7 +260,8 @@ body:not(.signed-in) .signed { display: none !important; }
 .d-name { overflow-wrap: anywhere; }
 .d-name.untitled { font-style: italic; color: var(--sheet-ink-2); }
 .d-sub { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 2px 0 0; font-size: 14px; color: var(--sheet-ink-2); overflow-wrap: anywhere; }
-.d-sub .tally { color: var(--ink); }
+.d-sub .tally { color: var(--ink); font-size: inherit; } /* 14 px, the same size as the note beside it */
+.d-sub > span:not(.tally) { text-box: trim-both cap alphabetic; } /* the note, trimmed like the tally's words, so the two sit level */
 .d-close { border-color: transparent; }
 .d-close:hover { background: #DDE2E5; }
 .d-close svg { width: 20px; height: 20px; }
