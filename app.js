@@ -43,9 +43,9 @@ function setProps(el, props) {
   }
 }
 
-// Buttons keep their words in a span of their own, so CSS can trim that span to its
+// Buttons and tally labels keep their words in a span of their own, so CSS can trim that span to its
 // letters (text-box) and the words sit in the middle beside an icon. A bare text node cannot be trimmed.
-const LABELLED = '.btn';
+const LABELLED = '.btn, .tally';
 const wrapText = (el, c) => (typeof c === 'string' && el.matches(LABELLED) ? h('span', { class: 't' }, c) : c);
 
 function h(tag, props, ...children) {

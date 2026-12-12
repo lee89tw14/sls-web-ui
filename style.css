@@ -87,7 +87,7 @@ body:not(.signed-in) .signed { display: none !important; }
 .updated { font-size: 13px; color: var(--ink-2); white-space: nowrap; margin-right: 2px; }
 .old-ui { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; font-size: 13px; color: var(--ink-2); white-space: nowrap; }
 .old-ui:hover { color: var(--ink); }
-.lang { display: inline-flex; border: 1px solid var(--edge); border-radius: 8px; }
+.lang { display: inline-flex; border-radius: 7px; box-shadow: inset 0 0 0 1px var(--edge); } /* an inset line, not a border: 44 px tall like the buttons beside it */
 .lang button { min-width: 50px; min-height: 44px; padding: 0 10px; text-box: trim-both cap alphabetic; border: 0; background: transparent; color: var(--ink-2); font-size: 14px; font-weight: 700; }
 .lang button:first-child { border-radius: 7px 0 0 7px; }
 .lang button:last-child { border-radius: 0 7px 7px 0; }
@@ -125,7 +125,7 @@ body:not(.signed-in) .signed { display: none !important; }
 .health-text { text-box: trim-both cap alphabetic; }
 /* words beside an icon or inside a button, trimmed to their letters so they sit in the middle (app.js
    puts a button's words in a span.t); the padding gives back the line's height to the lines around */
-.btn > span:not(.vh) { text-box: trim-both cap alphabetic; }
+.btn > span:not(.vh), .tally > .t { text-box: trim-both cap alphabetic; }
 .srv > span:not(.lamp) { text-box: trim-both cap alphabetic; padding: 3px 0; }
 .osd-top .up { text-box: trim-both cap alphabetic; padding: 2px 0; }
 .osd-top .up { white-space: nowrap; }
@@ -296,6 +296,7 @@ body:not(.signed-in) .signed { display: none !important; }
   .crow { grid-template-columns: minmax(0, 1fr) 76px; column-gap: 8px; }
   .clabel { grid-column: 1 / -1; padding-top: 0; }
   .copy { flex-direction: column; gap: 2px; padding: 4px 2px; font-size: 13px; }
+  .copy > span:not(.vh) { text-box: trim-both cap text; } /* words under the icon keep their descent, so icon and words centre as one */
   .copy svg { width: 17px; height: 17px; }
 }
 /* phones narrower than 390: the copy key moves up beside the label so the URL gets the full width */
@@ -303,6 +304,7 @@ body:not(.signed-in) .signed { display: none !important; }
   .crow { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
   .clabel { grid-column: 1; grid-row: 1; align-self: center; }
   .copy { grid-column: 2; grid-row: 1; flex-direction: row; gap: 6px; width: auto; min-width: 92px; padding: 0 12px; font-size: 14px; }
+  .copy > span:not(.vh) { text-box: trim-both cap alphabetic; } /* beside the icon again */
   .url { grid-column: 1 / -1; grid-row: 2; }
 }
 
@@ -423,6 +425,7 @@ dialog form { margin: 0; }
 /* phones narrower than 375: dock labels go under their icons so English labels still fit */
 @media (max-width: 374px) {
   .dock .btn { flex-direction: column; gap: 2px; padding: 4px; font-size: 13px; }
+  .dock .btn > span:not(.vh) { text-box: trim-both cap text; } /* words under the icon keep their descent, so icon and words centre as one */
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
