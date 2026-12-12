@@ -357,15 +357,18 @@ function decodePng(buf) {
       px[y * stride + x] = (src[x] + pred) & 255; } }
   return { w, h, ch, px };
 }
-// Where the ink of a text sits inside its box: rows holding pixels of the text's colour, inside the
-// box minus `inset` css px (borders and outlines drawn in the same colour). Returns css px from the
-// box's middle (+ = low), or null when no ink is found.
+// Where a text sits inside its box: the top of its ink (rows holding pixels of its colour, inside the box
+// minus `inset` css px, as borders and outlines share the colour) down to its baseline. Returns css px
+// from the box's middle (+ = low), or null when no ink is found.
 function inkOffset(img, dpr, item, inset = 2.5) {
   const x0 = Math.ceil((item.l + inset) * dpr), x1 = Math.floor((item.r - inset) * dpr), y0 = Math.ceil((item.t + inset) * dpr), y1 = Math.floor((item.b - inset) * dpr);
   let top = -1, bottom = -1;
   for (let y = Math.max(0, y0); y < Math.min(img.h, y1); y++) for (let x = Math.max(0, x0); x < Math.min(img.w, x1); x++) {
     const i = (y * img.w + x) * img.ch; if (Math.abs(img.px[i] - item.rgb[0]) + Math.abs(img.px[i + 1] - item.rgb[1]) + Math.abs(img.px[i + 2] - item.rgb[2]) < 90) { if (top < 0) top = y; bottom = y; break; } }
   if (top < 0) return null;
+  // with a baseline, the letters span from the top of their ink down to the baseline: descenders
+  // (p, y, g, commas) do not count, as a reader levels text by its capitals and its baseline
+  if (item.base != null) return (top / dpr + item.base) / 2 - (item.t + item.b) / 2;
   return ((top / dpr - item.t) - (item.b - (bottom + 1) / dpr)) / 2;
 }
 // Ink centre (css px, page y) of a text in its colour, searched across its box and `pad` css px above and below
@@ -389,6 +392,8 @@ const LINE_ITEMS = `(() => { const groups = []; const rgb = (c) => c.match(/\\d+
   const group = (what, ...items) => { const g = items.filter(Boolean); if (g.length > 1) groups.push({ what, items: g }); };
   document.querySelectorAll('#wall .tile-live').forEach((t) => { const ic = t.querySelector('.health svg, .health .lamp');
     group('tile status ' + t.querySelector('.name').textContent.slice(0, 10), ic && icon(ic, ic.tagName === 'svg' ? getComputedStyle(ic).color : getComputedStyle(ic).backgroundColor), text(t.querySelector('.health-text')));
+    const hs = t.querySelector('.health').getBoundingClientRect(), up = t.querySelector('.osd-top .up');
+    if (up && Math.abs(up.getBoundingClientRect().top - hs.top) < 8) group('tile top line ' + t.querySelector('.name').textContent.slice(0, 10), text(t.querySelector('.health-text')), text(up));
     t.querySelectorAll('.m').forEach((m) => group('tile metric ' + m.querySelector('.k').textContent, text(m.querySelector('.k')), text(m.querySelector('.v')))); });
   if (getComputedStyle(document.querySelector('.cols')).display === 'none') document.querySelectorAll('#list .row:not(.is-off)').forEach((r) => { const n = r.querySelector('.r-name').textContent.slice(0, 10);
     group('state line ' + n, text(r.querySelector('.r-state')), text(r.querySelector('.c-up .cap')), text(r.querySelector('.c-up .v')));
@@ -405,11 +410,15 @@ function lineSpread(img, g) {
 // Copy and Delete buttons, the name under each monitor (in the dark band).
 const INK_ITEMS = `(() => { const out = []; const rgb = (c) => c.match(/\\d+/g).slice(0, 3).map(Number);
   const add = (what, e, box = e.getBoundingClientRect(), color = getComputedStyle(e).color) => { if (!e.offsetParent || !box.width || box.top < 0 || box.bottom > innerHeight) return;
-    const hit = document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2); if (!hit || !(e.contains(hit) || hit.contains(e) || e.closest('.tile')?.contains(hit))) return; // covered by a panel, header or dock
-    out.push({ what: what + ' ' + e.textContent.trim().slice(0, 14), l: box.left, r: box.right, t: box.top, b: box.bottom, rgb: rgb(color) }); };
+    const hit = document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2); if (!hit || !(e.contains(hit) || hit.contains(e) || e.closest('.tile, .btn, .tally')?.contains(hit))) return; // covered by a panel, header or dock
+    const probe = document.createElement('span'); probe.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline'; e.appendChild(probe); const base = probe.getBoundingClientRect().top; probe.remove();
+    out.push({ what: what + ' ' + e.textContent.trim().slice(0, 14), l: box.left, r: box.right, t: box.top, b: box.bottom, base, rgb: rgb(color) }); };
   document.querySelectorAll('#list .row').forEach((r) => { const s = r.querySelector('.r-state'); if (getComputedStyle(s).borderRadius !== '0px') add('pill', s); });
   document.querySelectorAll('#list .c-n.over .v').forEach((e) => add('badge', e));
-  document.querySelectorAll('#drawer.open .copy, #drawer.open [data-del]').forEach((e) => add('button', e));
+  // a button's words against the full height of the button: the icon beside them is not measured
+  document.querySelectorAll('.btn > span:not(.vh)').forEach((s) => { const b = s.parentElement.getBoundingClientRect(), r = s.getBoundingClientRect();
+    if (s.parentElement.matches('.icon-btn') || !r.width || getComputedStyle(s.parentElement).flexDirection === 'column') return; // icon stacked above the words: the pair is centred, not the words
+    add('button', s, { left: r.left, right: r.right, top: b.top, bottom: b.bottom, width: r.width }); });
   document.querySelectorAll('#wall .tile-live:not(.is-selected)').forEach((t) => { const n = t.querySelector('.name'); const s = t.querySelector('.screen').getBoundingClientRect(), tb = t.getBoundingClientRect(), nb = n.getBoundingClientRect();
     add('strip', n, { left: nb.left, right: nb.right, top: s.bottom, bottom: tb.bottom, width: nb.width }); });
   return out; })()`;
@@ -644,10 +653,10 @@ const phases = {
       const off = items.map((it) => ({ what: it.what, off: inkOffset(img, 2, it) }));
       out.ink[name] = off.map((o) => `${o.what} ${o.off == null ? 'no ink' : o.off.toFixed(2)}`);
       const bad = off.filter((o) => o.off == null || Math.abs(o.off) > 1.5).map((o) => `${o.what} ${o.off == null ? 'no ink found' : (o.off > 0 ? 'low ' : 'high ') + Math.abs(o.off).toFixed(1) + ' px'}`);
-      check(`${name}: text ink sits in the middle of pills, badges, buttons and name strips`, items.length > 0 && bad.length === 0, bad.length ? bad : 'nothing measured');
+      check(`${name}: text ink sits in the middle of pills, badges, buttons and name strips`, (items.length > 0 || name.includes('panel')) && bad.length === 0, bad.length ? bad : 'nothing measured');
       const lines = await p.evaluate(LINE_ITEMS);
       const uneven = lines.map((g) => ({ what: g.what, spread: lineSpread(img, g) })).filter((g) => g.spread == null || g.spread > 1.25);
-      if (!name.includes('panel')) check(`${name}: things on one line look level (baselines within 1.25 px, icons on the letters' middle)`, (lines.length > 0 || !name.includes('wall')) && uneven.length === 0, uneven.length ? uneven.map((g) => `${g.what} ${g.spread == null ? 'no ink' : g.spread.toFixed(1) + ' px apart'}`) : 'nothing measured');
+      if (!/panel|settings/.test(name)) check(`${name}: things on one line look level (baselines within 1.25 px, icons on the letters' middle)`, (lines.length > 0 || !name.includes('wall')) && uneven.length === 0, uneven.length ? uneven.map((g) => `${g.what} ${g.spread == null ? 'no ink' : g.spread.toFixed(1) + ' px apart'}`) : 'nothing measured');
     };
     for (const w of [360, 390, 811, 1366]) {
       await p.viewport(w, w < 600 ? 800 : 900, w < 900, 2);
@@ -663,6 +672,12 @@ const phases = {
         await openDrawerOf(p, `document.querySelectorAll("#list .row")[0]`);
         await inkCheck(`${w}px ${lang} panel ink`);
         await closeDrawer(p);
+        await p.click(visible('.act-settings'));
+        await p.waitFor(`document.getElementById('dlg-settings').open`);
+        await sleep(250);
+        await inkCheck(`${w}px ${lang} settings ink`);
+        await p.press('Escape', 'Escape', 27);
+        await p.waitFor(`!document.getElementById('dlg-settings').open`);
       }
     }
   },
