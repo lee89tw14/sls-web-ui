@@ -363,7 +363,7 @@ function decodePng(buf) {
 // Where a text sits inside its box: the top of its ink (rows holding pixels of its colour, inside the box
 // minus `inset` css px, as borders and outlines share the colour) down to its baseline. Returns css px
 // from the box's middle (+ = low), or null when no ink is found.
-function inkOffset(img, dpr, item, inset = 2.5) {
+function inkOffset(img, dpr, item, inset = item.inset ?? 2.5) {
   const x0 = Math.ceil((item.l + inset) * dpr), x1 = Math.floor((item.r - inset) * dpr), y0 = Math.ceil((item.t + inset) * dpr), y1 = Math.floor((item.b - inset) * dpr);
   let top = -1, bottom = -1;
   for (let y = Math.max(0, y0); y < Math.min(img.h, y1); y++) for (let x = Math.max(0, x0); x < Math.min(img.w, x1); x++) {
@@ -421,11 +421,13 @@ const INK_ITEMS = `(() => { const out = []; const rgb = (c) => c.match(/\\d+/g).
   document.querySelectorAll('#list .c-n.over .v').forEach((e) => add('badge', e));
   // a button's words against the full height of the button: the icon beside them is not measured
   document.querySelectorAll('.btn > span:not(.vh)').forEach((s) => { const b = s.parentElement.getBoundingClientRect(), r = s.getBoundingClientRect();
-    if (s.parentElement.matches('.icon-btn') || !r.width || getComputedStyle(s.parentElement).flexDirection === 'column') return; // icon stacked above the words: the pair is centred, not the words
+    if (s.parentElement.matches('.icon-btn') || !r.width) return;
+    if (getComputedStyle(s.parentElement).flexDirection === 'column') { // icon stacked above the words: icon and words together sit in the middle
+      if (!out.some((o) => o.el === s.parentElement)) { const n = out.length; add('stacked button', s.parentElement, b, getComputedStyle(s.parentElement).color); if (out.length > n) Object.assign(out[n], { el: s.parentElement, base: null, inset: 4 }); } return; }
     add('button', s, { left: r.left, right: r.right, top: b.top, bottom: b.bottom, width: r.width }); });
   document.querySelectorAll('#wall .tile-live:not(.is-selected)').forEach((t) => { const n = t.querySelector('.name'); const s = t.querySelector('.screen').getBoundingClientRect(), tb = t.getBoundingClientRect(), nb = n.getBoundingClientRect();
     add('strip', n, { left: nb.left, right: nb.right, top: s.bottom, bottom: tb.bottom, width: nb.width }); });
-  return out; })()`;
+  return out.map(({ el, ...o }) => o); })()`;
 // Live tiles of one width have the same lines, whatever their numbers: equal top and bottom line heights.
 const TILE_SAME = `(() => { const tiles = [...document.querySelectorAll('#wall .tile-live')]; const out = [];
   for (const sel of ['.osd-top', '.osd-bottom']) { const hs = tiles.map((t) => Math.round(t.querySelector(sel).getBoundingClientRect().height));
