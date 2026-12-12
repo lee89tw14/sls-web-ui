@@ -161,8 +161,8 @@ sls counts its rate limits per client IP. Behind a proxy, every browser and ever
 
 ## Check it
 
-- `npm run typecheck` type-checks `src/`. The release workflow runs it.
-- `npm run check` checks the pure helpers: config, URLs, the sparkline history, the warning rule, number formats, the two string tables, and stats parsing. The release workflow runs it.
+- `npm run typecheck` type-checks `src/`.
+- `npm run check` checks the pure helpers: config, URLs, the sparkline history, the warning rule, number formats, the two string tables, and stats parsing.
 - `npm run verify -- <phase>` drives the page in headless Chrome over the DevTools protocol. It needs `google-chrome`. Both scripts run through `tsx`, because they import the TypeScript sources.
 
 | Phase | Needs | Checks |
@@ -183,6 +183,8 @@ sls counts its rate limits per client IP. Behind a proxy, every browser and ever
 Settings for `drive.mjs`: `UI_URL` (default `http://127.0.0.1:28124/`), `API_URL` (default `http://127.0.0.1:8080`), `KEY_FILE` (default `verify/.key`; git ignores it, and the results never contain the key), `IMAGE` (an image to start containers from), and `VERIFY_OUT` (where results go, default `verify/`). Each run writes `results-<phase>.json` and exits with 1 when a check fails. Phases that change sls delete only the pairs they created.
 
 Settings for `parity`: `PARITY_OUT` (where the screenshots and DOM dumps go), `PARITY_BASE` (a recorded set to compare with), `PARITY_ONLY` (comma-separated state names, such as `board,settings`), and `PARITY_PARTIAL=1` (do not wait for the wall and list). The DOM dumps ignore attribute order and keep text and whitespace. A pixel counts as different when a channel differs by more than 24 levels, because Chrome draws some anti-aliased edges a little differently from run to run.
+
+The `Image` workflow runs `typecheck` and `check` on every pull request to `main`, then builds the image for amd64 and arm64. A published release does the same and pushes the image.
 
 ## Limits
 
