@@ -377,20 +377,30 @@ function inkCentre(img, dpr, item, pad = 4) {
     const i = (y * img.w + x) * img.ch; if (Math.abs(img.px[i] - item.rgb[0]) + Math.abs(img.px[i + 1] - item.rgb[1]) + Math.abs(img.px[i + 2] - item.rgb[2]) < 90) { if (top < 0) top = y; bottom = y; break; } }
   return top < 0 ? null : (top + bottom + 1) / 2 / dpr;
 }
-// Things that share a line and should look level: status lamp or triangle and its words; a monitor's
-// RTT / dropped label and value; on the phone list the state pill and uptime, and each label and value.
+// Things that share a line and should look level. Texts: their baselines, found with a zero-size probe
+// set on the baseline inside each, must match within 1 css px. An icon (status lamp or triangle): its ink
+// centre must sit on the middle of the letters beside it (baseline minus 0.36 em) within 1.25 px.
 const LINE_ITEMS = `(() => { const groups = []; const rgb = (c) => c.match(/\\d+/g).slice(0, 3).map(Number);
-  const it = (e, color) => { if (!e || !e.getClientRects().length) return null; const b = e.getBoundingClientRect(); if (b.top < 4 || b.bottom > innerHeight - 4) return null;
-    const hit = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2); if (hit && !e.contains(hit) && !hit.contains(e) && !e.closest('.tile, .row')?.contains(hit)) return null;
-    return { name: e.className.baseVal ?? e.className, l: b.left, r: b.right, t: b.top, b: b.bottom, rgb: rgb(color ?? getComputedStyle(e).color) }; };
+  const shown = (e) => { if (!e || !e.getClientRects().length) return false; const b = e.getBoundingClientRect(); if (b.top < 4 || b.bottom > innerHeight - 4) return false;
+    const hit = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2); return !hit || e.contains(hit) || hit.contains(e) || !!e.closest('.tile, .row')?.contains(hit); };
+  const text = (e) => { if (!shown(e)) return null; const probe = document.createElement('span'); probe.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+    e.appendChild(probe); const y = probe.getBoundingClientRect().top; probe.remove(); return { kind: 'text', baseline: y, mid: y - 0.36 * parseFloat(getComputedStyle(e).fontSize) }; };
+  const icon = (e, color) => { if (!shown(e)) return null; const b = e.getBoundingClientRect(); return { kind: 'icon', l: b.left, r: b.right, t: b.top, b: b.bottom, rgb: rgb(color) }; };
   const group = (what, ...items) => { const g = items.filter(Boolean); if (g.length > 1) groups.push({ what, items: g }); };
   document.querySelectorAll('#wall .tile-live').forEach((t) => { const ic = t.querySelector('.health svg, .health .lamp');
-    group('tile status ' + t.querySelector('.name').textContent.slice(0, 10), it(ic, ic?.tagName === 'svg' ? getComputedStyle(ic).color : ic && getComputedStyle(ic).backgroundColor), it(t.querySelector('.health-text')));
-    t.querySelectorAll('.m').forEach((m) => group('tile metric ' + m.querySelector('.k').textContent, it(m.querySelector('.k')), it(m.querySelector('.v')))); });
+    group('tile status ' + t.querySelector('.name').textContent.slice(0, 10), ic && icon(ic, ic.tagName === 'svg' ? getComputedStyle(ic).color : getComputedStyle(ic).backgroundColor), text(t.querySelector('.health-text')));
+    t.querySelectorAll('.m').forEach((m) => group('tile metric ' + m.querySelector('.k').textContent, text(m.querySelector('.k')), text(m.querySelector('.v')))); });
   if (getComputedStyle(document.querySelector('.cols')).display === 'none') document.querySelectorAll('#list .row:not(.is-off)').forEach((r) => { const n = r.querySelector('.r-name').textContent.slice(0, 10);
-    group('state line ' + n, it(r.querySelector('.r-state')), it(r.querySelector('.c-up .cap')), it(r.querySelector('.c-up .v')));
-    for (const c of ['.c-rtt', '.c-drop']) group(c + ' line ' + n, it(r.querySelector(c + ' .cap')), it(r.querySelector(c + ' .v'))); });
+    group('state line ' + n, text(r.querySelector('.r-state')), text(r.querySelector('.c-up .cap')), text(r.querySelector('.c-up .v')));
+    for (const c of ['.c-rtt', '.c-drop']) group(c + ' line ' + n, text(r.querySelector(c + ' .cap')), text(r.querySelector(c + ' .v'))); });
   return groups; })()`;
+// How far apart a line's items are: text baselines against each other, icons against the letters' middle.
+function lineSpread(img, g) {
+  const texts = g.items.filter((i) => i.kind === 'text'); const icons = g.items.filter((i) => i.kind === 'icon');
+  const base = texts.map((i) => i.baseline); let spread = base.length > 1 ? Math.max(...base) - Math.min(...base) : 0;
+  for (const ic of icons) { const c = inkCentre(img, 2, ic, 0); if (c == null) return null; for (const tx of texts) spread = Math.max(spread, Math.abs(c - tx.mid)); }
+  return spread;
+}
 // Boxes whose text should sit in their middle, with the text colour: list state pills, amber badges,
 // Copy and Delete buttons, the name under each monitor (in the dark band).
 const INK_ITEMS = `(() => { const out = []; const rgb = (c) => c.match(/\\d+/g).slice(0, 3).map(Number);
@@ -636,9 +646,8 @@ const phases = {
       const bad = off.filter((o) => o.off == null || Math.abs(o.off) > 1.5).map((o) => `${o.what} ${o.off == null ? 'no ink found' : (o.off > 0 ? 'low ' : 'high ') + Math.abs(o.off).toFixed(1) + ' px'}`);
       check(`${name}: text ink sits in the middle of pills, badges, buttons and name strips`, items.length > 0 && bad.length === 0, bad.length ? bad : 'nothing measured');
       const lines = await p.evaluate(LINE_ITEMS);
-      const uneven = lines.map((g) => { const cs = g.items.map((i) => inkCentre(img, 2, i)); const ok = cs.filter((c) => c != null);
-        return { what: g.what, spread: ok.length === cs.length ? Math.max(...ok) - Math.min(...ok) : null }; }).filter((g) => g.spread == null || g.spread > 1.25);
-      if (!name.includes('panel')) check(`${name}: things on one line look level (ink within 1.25 px)`, (lines.length > 0 || !name.includes('wall')) && uneven.length === 0, uneven.length ? uneven.map((g) => `${g.what} ${g.spread == null ? 'no ink' : g.spread.toFixed(1) + ' px apart'}`) : 'nothing measured');
+      const uneven = lines.map((g) => ({ what: g.what, spread: lineSpread(img, g) })).filter((g) => g.spread == null || g.spread > 1.25);
+      if (!name.includes('panel')) check(`${name}: things on one line look level (baselines within 1.25 px, icons on the letters' middle)`, (lines.length > 0 || !name.includes('wall')) && uneven.length === 0, uneven.length ? uneven.map((g) => `${g.what} ${g.spread == null ? 'no ink' : g.spread.toFixed(1) + ' px apart'}`) : 'nothing measured');
     };
     for (const w of [360, 390, 811, 1366]) {
       await p.viewport(w, w < 600 ? 800 : 900, w < 900, 2);
