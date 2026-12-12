@@ -2,7 +2,7 @@
 // Usage: node verify/drive.mjs <phase>
 //   demo         ?demo=1: wall of live pairs, warning frame, the five URLs, copy, language switch,
 //                create and delete
-//   quality      ?demo=1 from 320 to 1366 px: no horizontal scroll, tap targets of 44 px, contrast,
+//   quality      ?demo=1 from 320 to 1366 px: no horizontal scroll, header items apart (Old UI link shown), tap targets of 44 px, contrast,
 //                visible focus, reduced motion, no request to another origin
 //   live         real sls: sign-in, a pair created here goes live, its sparkline grows, drawer numbers
 //                and URLs, copy, language switch, delete, log out. Needs ffmpeg.
@@ -217,6 +217,19 @@ const OVERFLOW = `(() => { const vw = document.documentElement.clientWidth;
     const r = el.getBoundingClientRect(); return r.width > 0 && (r.right > vw + 0.5 || r.left < -0.5); })
     .map((el) => el.tagName.toLowerCase() + '.' + String(el.className.baseVal ?? el.className).split(' ').join('.') + ' ' + Math.round(el.getBoundingClientRect().left) + '..' + Math.round(el.getBoundingClientRect().right));
   return { scrollWidth: document.documentElement.scrollWidth, vw, over: over.slice(0, 8) }; })()`;
+// Header items that overlap, or sit closer than 4 px side by side: the title, server status and every tool.
+const HEADER_CLASH = `(() => {
+  const items = [...document.querySelectorAll('#rack .app, #rack .srv, #rack .tools > *')].filter((e) => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden')
+    .map((e) => { const r = e.getBoundingClientRect(); const range = document.createRange(); range.selectNodeContents(e); const t = range.getBoundingClientRect();
+      // text that spills out of its box counts too, unless the box clips it (an ellipsis)
+      const clips = /hidden|clip/.test(getComputedStyle(e).overflowX); const spill = t.width > 0 && !clips;
+      return { k: e.id || String(e.className).split(' ')[0], l: spill ? Math.min(r.left, t.left) : r.left, r: spill ? Math.max(r.right, t.right) : r.right, t: r.top, b: r.bottom }; });
+  const out = [];
+  for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) { const a = items[i], c = items[j];
+    if (Math.max(c.t - a.b, a.t - c.b) < 0 && Math.max(c.l - a.r, a.l - c.r) < 4) out.push(a.k + ' / ' + c.k + ' ' + Math.round(Math.max(c.l - a.r, a.l - c.r)) + ' px'); }
+  return out; })()`;
+// Show the Old UI link whatever the config says, so the header is measured at its fullest.
+const SHOW_OLD_UI = `(() => { const a = document.getElementById('old-ui'); a.hidden = false; a.href = 'http://127.0.0.1:8124/'; })()`;
 const SMALL_TARGETS = `(() => { const out = [];
   for (const el of document.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])')) {
     if (el.closest('[hidden], .vh') || el.disabled) continue;
@@ -372,16 +385,18 @@ const phases = {
   async quality(p, out, check) {
     out.views = {};
     const measure = async (name) => {
-      const v = { overflow: await p.evaluate(OVERFLOW), small: await p.evaluate(SMALL_TARGETS), contrast: await p.evaluate(CONTRAST) };
+      const v = { overflow: await p.evaluate(OVERFLOW), small: await p.evaluate(SMALL_TARGETS), contrast: await p.evaluate(CONTRAST), header: await p.evaluate(HEADER_CLASH) };
       out.views[name] = v;
       check(`${name}: no horizontal scroll`, v.overflow.scrollWidth <= v.overflow.vw && v.overflow.over.length === 0, v.overflow);
+      check(`${name}: header items do not touch`, v.header.length === 0, v.header);
       check(`${name}: tap targets at least 44 px`, v.small.length === 0, v.small);
       check(`${name}: text contrast meets WCAG AA`, v.contrast.length === 0, v.contrast);
     };
-    for (const [w, h, mobile] of [[320, 640, true], [390, 844, true], [768, 1024, true], [1024, 768, false], [1366, 900, false]]) {
+    for (const [w, h, mobile] of [[320, 640, true], [360, 800, true], [390, 844, true], [768, 1024, true], [1024, 768, false], [1366, 900, false]]) {
       await p.viewport(w, h, mobile);
       await p.goto(`${BASE}?demo=1`);
       await p.waitFor('document.querySelectorAll("#wall .tile").length === 2', 15000);
+      await p.evaluate(SHOW_OLD_UI);
       for (const lang of ['zh', 'en']) {
         await setLang(p, lang);
         await measure(`${w}px ${lang} board`);
