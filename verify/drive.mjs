@@ -233,6 +233,9 @@ const HEADER_CLASH = `(() => {
   const out = [];
   for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) { const a = items[i], c = items[j];
     if (Math.max(c.t - a.b, a.t - c.b) < 0 && Math.max(c.l - a.r, a.l - c.r) < 4) out.push(a.k + ' / ' + c.k + ' ' + Math.round(Math.max(c.l - a.r, a.l - c.r)) + ' px'); }
+  // the controls of the tool row (language switch, buttons) share top and bottom edges
+  const ctl = [...document.querySelectorAll('#rack .tools > .btn, #rack .tools > .lang')].filter((e) => e.offsetParent).map((e) => e.getBoundingClientRect());
+  if (ctl.length > 1 && (new Set(ctl.map((r) => Math.round(r.top))).size > 1 || new Set(ctl.map((r) => Math.round(r.bottom))).size > 1)) out.push('tool row edges ' + ctl.map((r) => Math.round(r.top) + '-' + Math.round(r.bottom)).join(' '));
   return out; })()`;
 // Show the Old UI link whatever the config says, so the header is measured at its fullest.
 const SHOW_OLD_UI = `(() => { const a = document.getElementById('old-ui'); a.hidden = false; a.href = 'http://127.0.0.1:8124/'; })()`;
@@ -392,6 +395,7 @@ const LINE_ITEMS = `(() => { const groups = []; const rgb = (c) => c.match(/\\d+
   const group = (what, ...items) => { const g = items.filter(Boolean); if (g.length > 1) groups.push({ what, items: g }); };
   document.querySelectorAll('#wall .tile-live').forEach((t) => { const ic = t.querySelector('.health svg, .health .lamp');
     group('tile status ' + t.querySelector('.name').textContent.slice(0, 10), ic && icon(ic, ic.tagName === 'svg' ? getComputedStyle(ic).color : getComputedStyle(ic).backgroundColor), text(t.querySelector('.health-text')));
+    group('tile name strip ' + t.querySelector('.name').textContent.slice(0, 10), text(t.querySelector('.umd .tally > .t') ?? t.querySelector('.umd .tally')), text(t.querySelector('.umd .name')));
     const hs = t.querySelector('.health').getBoundingClientRect(), up = t.querySelector('.osd-top .up');
     if (up && Math.abs(up.getBoundingClientRect().top - hs.top) < 8) group('tile top line ' + t.querySelector('.name').textContent.slice(0, 10), text(t.querySelector('.health-text')), text(up));
     t.querySelectorAll('.m').forEach((m) => group('tile metric ' + m.querySelector('.k').textContent, text(m.querySelector('.k')), text(m.querySelector('.v')))); });
