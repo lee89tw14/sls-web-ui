@@ -742,7 +742,7 @@ function urlRow(u) {
     h('span', { class: 'clabel' }, u.label, u.sub ? h('small', {}, t(u.sub)) : null),
     h('code', { class: 'url', id: `u-${u.key}` },
       h('span', { class: 'seg' }, u.base),
-      h('span', { class: 'seg' }, u.path, h('b', {}, u.id)),
+      h('span', { class: 'seg' }, h('span', { class: 'key' }, u.path), h('b', {}, u.id)),
       u.post ? h('span', { class: 'seg' }, u.post) : null),
     h('button', { type: 'button', class: 'btn copy', 'data-copy': u.url, 'data-target': `u-${u.key}`, 'data-what': what },
       icon('copy'), h('span', { class: 'copy-label' }, t('copy')), h('span', { class: 'vh' }, ` ${what} URL`)));
@@ -936,6 +936,10 @@ function fillSettings() {
   port('set-srt-play', cfg.srtPlayerPort);
   plain($('set-http'), apiPort());
   port('set-oldui', cfg.legacyUiPort);
+  // on narrow phones the header has no room for the Old UI link; Settings carries it at every width
+  const oldUi = legacyUiUrl(cfg, location);
+  $('set-oldui-field').hidden = !oldUi;
+  if (oldUi) $('set-oldui-link').href = oldUi;
   const warnings = [...cfg.warnings, ...(rawConfig ? [] : [{ key: 'noConfig' }])];
   $('set-warnings').hidden = !warnings.length;
   $('set-warnings').replaceChildren(...warnings.map((w) =>

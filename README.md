@@ -16,9 +16,9 @@ These screenshots come from `node verify/drive.mjs screens` against sls 1.5.4 wi
 
 ## What the page shows
 
-- **Header.** Server status and sls version from `/health`, the time of the last stats update, then **Refresh**, **New pair**, **Settings**, **中文 | EN**, and **Log out**. When an old UI is configured, a small **舊版介面 / Old UI** link (see [Link to the old UI](#link-to-the-old-ui)).
+- **Header.** Server status and sls version from `/health`, the time of the last stats update, then **Refresh**, **New pair**, **Settings**, **中文 | EN**, and **Log out**. When an old UI is configured, a small **舊版介面 / Old UI** link (see [Link to the old UI](#link-to-the-old-ui)). On phones the header keeps the server status, one language button naming the other language, and **Log out**; the other actions move to a bar at the bottom.
 - **Monitor wall.** One tile per live pair: bitrate in kb/s, a sparkline, round-trip time (RTT), dropped packets, and uptime. The sparkline is drawn from the stats this page polled itself, kept in memory for two minutes per pair. A new page starts with one point and adds one per poll. A tile gets an amber frame and **訊號不穩 / Unstable** when RTT is over 50 ms or dropped packets rose since the previous poll. With no live pair, the wall says so.
-- **List.** Every pair: status, description, bitrate, RTT, dropped packets, uptime. The number cells of an offline pair stay empty.
+- **List.** Every pair: status, description, bitrate, RTT, dropped packets, uptime. The number cells of an offline pair stay empty. Descriptions show two lines at most. On a phone each row has the description, a state tag with the uptime, then two columns: the bitrate large on the left, RTT and dropped as label and value on the right. All rows share these columns. Below 300 px of list width each number gets a line of its own.
 - **Pair panel.** A side panel on desktop and a bottom sheet on phones. It holds the six numbers sls sends for the publisher, the warning line, five URLs with a **Copy** button each, and **Delete** with an inline confirmation.
 
 | Row | URL |
@@ -119,7 +119,7 @@ Leave `API_BASE` empty when the API is published on port 8080 of the same host. 
 
 ### Link to the old UI
 
-irl-receiver keeps the old UI, sls-management-ui 0.2.0, for a while. Its compose file starts it only with the compose profile `legacy-ui`, on port `LEGACY_UI_PORT`. This page then shows a small **舊版介面 / Old UI** link in the header to `<page protocol>//<page host>:<LEGACY_UI_PORT>/`.
+irl-receiver keeps the old UI, sls-management-ui 0.2.0, for a while. Its compose file starts it only with the compose profile `legacy-ui`, on port `LEGACY_UI_PORT`. This page then shows a small **舊版介面 / Old UI** link in the header to `<page protocol>//<page host>:<LEGACY_UI_PORT>/`. Below 420 px the header has no room for it; **Settings** has an **開啟舊版介面 / Open the old UI** button at every width.
 
 Compose does not hand `COMPOSE_PROFILES` to the containers it starts, so pass it to this one yourself:
 
@@ -155,7 +155,8 @@ sls counts its rate limits per client IP. Behind a proxy, every browser and ever
 | Phase | Needs | Checks |
 |---|---|---|
 | `demo` | the page | `?demo=1`: wall, list, warning frame, the five URLs and what Copy writes, the language switch and its memory, create, delete, the empty wall |
-| `quality` | the page | 320 to 1366 px wide: no sideways scrolling, tap targets of 44 px or more, WCAG AA text contrast, visible keyboard focus, reduced motion, no request to another origin |
+| `quality` | the page | 320 to 1366 px wide: no sideways scrolling, header items apart with the Old UI link shown, tap targets of 44 px or more, WCAG AA text contrast, visible keyboard focus, reduced motion, no request to another origin |
+| `stress` | the page | sls answers replaced with the widest numbers (48,765 kb/s, RTT 1,234.5 ms, seven-digit drops, 277 h uptime) and long names, 280 to 1920 px, both languages, board, panel and Settings: no text overlaps or is cut off, no text under 11 px, list numbers line up across rows, live tiles of one width have the same lines, tap targets, Settings carries the Old UI link and its Close button stays on screen |
 | `live` | sls, ffmpeg | sign-in, a pair it creates goes live, its sparkline grows, the panel numbers and URLs, Copy, English, delete, log out |
 | `special` | sls, ffmpeg | HTML in a description, IDs that need URL encoding, publishing to the encoded URL |
 | `cadence` | sls | one stats request per pair and one `/health` every 5 seconds |
