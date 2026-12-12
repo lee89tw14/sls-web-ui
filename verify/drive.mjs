@@ -368,6 +368,29 @@ function inkOffset(img, dpr, item, inset = 2.5) {
   if (top < 0) return null;
   return ((top / dpr - item.t) - (item.b - (bottom + 1) / dpr)) / 2;
 }
+// Ink centre (css px, page y) of a text in its colour, searched across its box and `pad` css px above and below
+// (letters trimmed to cap height reach outside their box).
+function inkCentre(img, dpr, item, pad = 4) {
+  const x0 = Math.ceil(item.l * dpr), x1 = Math.floor(item.r * dpr), y0 = Math.ceil((item.t - pad) * dpr), y1 = Math.floor((item.b + pad) * dpr);
+  let top = -1, bottom = -1;
+  for (let y = Math.max(0, y0); y < Math.min(img.h, y1); y++) for (let x = Math.max(0, x0); x < Math.min(img.w, x1); x++) {
+    const i = (y * img.w + x) * img.ch; if (Math.abs(img.px[i] - item.rgb[0]) + Math.abs(img.px[i + 1] - item.rgb[1]) + Math.abs(img.px[i + 2] - item.rgb[2]) < 90) { if (top < 0) top = y; bottom = y; break; } }
+  return top < 0 ? null : (top + bottom + 1) / 2 / dpr;
+}
+// Things that share a line and should look level: status lamp or triangle and its words; a monitor's
+// RTT / dropped label and value; on the phone list the state pill and uptime, and each label and value.
+const LINE_ITEMS = `(() => { const groups = []; const rgb = (c) => c.match(/\\d+/g).slice(0, 3).map(Number);
+  const it = (e, color) => { if (!e || !e.getClientRects().length) return null; const b = e.getBoundingClientRect(); if (b.top < 4 || b.bottom > innerHeight - 4) return null;
+    const hit = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2); if (hit && !e.contains(hit) && !hit.contains(e) && !e.closest('.tile, .row')?.contains(hit)) return null;
+    return { name: e.className.baseVal ?? e.className, l: b.left, r: b.right, t: b.top, b: b.bottom, rgb: rgb(color ?? getComputedStyle(e).color) }; };
+  const group = (what, ...items) => { const g = items.filter(Boolean); if (g.length > 1) groups.push({ what, items: g }); };
+  document.querySelectorAll('#wall .tile-live').forEach((t) => { const ic = t.querySelector('.health svg, .health .lamp');
+    group('tile status ' + t.querySelector('.name').textContent.slice(0, 10), it(ic, ic?.tagName === 'svg' ? getComputedStyle(ic).color : ic && getComputedStyle(ic).backgroundColor), it(t.querySelector('.health-text')));
+    t.querySelectorAll('.m').forEach((m) => group('tile metric ' + m.querySelector('.k').textContent, it(m.querySelector('.k')), it(m.querySelector('.v')))); });
+  if (getComputedStyle(document.querySelector('.cols')).display === 'none') document.querySelectorAll('#list .row:not(.is-off)').forEach((r) => { const n = r.querySelector('.r-name').textContent.slice(0, 10);
+    group('state line ' + n, it(r.querySelector('.r-state')), it(r.querySelector('.c-up .cap')), it(r.querySelector('.c-up .v')));
+    for (const c of ['.c-rtt', '.c-drop']) group(c + ' line ' + n, it(r.querySelector(c + ' .cap')), it(r.querySelector(c + ' .v'))); });
+  return groups; })()`;
 // Boxes whose text should sit in their middle, with the text colour: list state pills, amber badges,
 // Copy and Delete buttons, the name under each monitor (in the dark band).
 const INK_ITEMS = `(() => { const out = []; const rgb = (c) => c.match(/\\d+/g).slice(0, 3).map(Number);
@@ -612,6 +635,10 @@ const phases = {
       out.ink[name] = off.map((o) => `${o.what} ${o.off == null ? 'no ink' : o.off.toFixed(2)}`);
       const bad = off.filter((o) => o.off == null || Math.abs(o.off) > 1.5).map((o) => `${o.what} ${o.off == null ? 'no ink found' : (o.off > 0 ? 'low ' : 'high ') + Math.abs(o.off).toFixed(1) + ' px'}`);
       check(`${name}: text ink sits in the middle of pills, badges, buttons and name strips`, items.length > 0 && bad.length === 0, bad.length ? bad : 'nothing measured');
+      const lines = await p.evaluate(LINE_ITEMS);
+      const uneven = lines.map((g) => { const cs = g.items.map((i) => inkCentre(img, 2, i)); const ok = cs.filter((c) => c != null);
+        return { what: g.what, spread: ok.length === cs.length ? Math.max(...ok) - Math.min(...ok) : null }; }).filter((g) => g.spread == null || g.spread > 1.25);
+      if (!name.includes('panel')) check(`${name}: things on one line look level (ink within 1.25 px)`, (lines.length > 0 || !name.includes('wall')) && uneven.length === 0, uneven.length ? uneven.map((g) => `${g.what} ${g.spread == null ? 'no ink' : g.spread.toFixed(1) + ' px apart'}`) : 'nothing measured');
     };
     for (const w of [360, 390, 811, 1366]) {
       await p.viewport(w, w < 600 ? 800 : 900, w < 900, 2);
