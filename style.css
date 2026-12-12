@@ -139,7 +139,7 @@ body:not(.signed-in) .signed { display: none !important; }
 .m .v { font-weight: 700; color: var(--glass-ink); }
 .m.over .v { color: var(--amber); }
 .m svg { width: .6em; height: .6em; color: var(--amber); }
-.umd { display: flex; align-items: center; gap: 10px; min-height: 48px; margin: 8px -8px 0; padding: 0 14px; border-radius: 0 0 10px 10px; }
+.umd { display: flex; align-items: center; gap: 10px; min-height: 56px; margin: 0 -8px; padding: 0 14px; border-radius: 0 0 10px 10px; }
 .umd .tally { margin-right: 4px; color: var(--glass-ink-2); }
 .tile-live.is-selected .umd .tally { color: var(--ink-2); }
 .umd .name { flex: 1; min-width: 0; overflow: hidden; font-size: 16px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
@@ -147,7 +147,7 @@ body:not(.signed-in) .signed { display: none !important; }
 .hint { display: inline-flex; align-items: center; gap: 2px; flex: none; font-size: 13.5px; color: var(--glass-ink-2); }
 .hint svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .tile-live:hover .umd { background: var(--bezel-2); }
-.tile-live.is-selected .umd { background: var(--sel); color: var(--ink); }
+.tile-live.is-selected .umd { border-top: 8px solid var(--bezel); background: var(--sel); color: var(--ink); } /* white below a dark rule, never against the amber frame */
 .tile-live.is-selected .hint { color: var(--ink-2); }
 @container (max-width: 380px) {
   .hint-text { display: none; }
@@ -273,8 +273,8 @@ body:not(.signed-in) .signed { display: none !important; }
 .clabel small { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--ink-2); }
 .crow { display: grid; grid-template-columns: 68px minmax(0, 1fr) 96px; column-gap: 10px; row-gap: 2px; align-items: stretch; }
 .crow + .crow { margin-top: 10px; }
-.clabel { align-self: start; padding-top: 10px; font-size: 14px; font-weight: 700; line-height: 1.35; }
-.url { display: block; min-width: 0; margin: 0; padding: 9px 10px; border: 1px solid var(--field-edge); border-radius: 6px; background: #fff; color: var(--sheet-ink-2); font: 13px/1.45 var(--mono); overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; }
+.clabel { align-self: center; font-size: 14px; font-weight: 700; line-height: 1.35; }
+.url { display: flex; flex-wrap: wrap; align-content: center; min-width: 0; margin: 0; padding: 9px 10px; border: 1px solid var(--field-edge); border-radius: 6px; background: #fff; color: var(--sheet-ink-2); font: 13px/1.45 var(--mono); overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; }
 .url b { font-weight: 700; color: var(--ink); }
 .url .seg { display: inline-block; max-width: 100%; }
 .url .key { white-space: nowrap; }
