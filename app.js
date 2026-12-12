@@ -517,7 +517,7 @@ function fillTile(tile, p, e) {
       h('span', { class: 'osd-top' },
         h('span', { class: 'health' },
           w.warn ? icon('tri', blink ? 'tri blink' : 'tri') : h('span', { class: 'lamp lamp-ok' }),
-          t(w.warn ? 'unstable' : 'stable')),
+          h('span', { class: 'health-text' }, t(w.warn ? 'unstable' : 'stable'))),
         pub.uptime != null ? h('span', { class: 'up' }, h('span', { class: 'k' }, t('uptimeK')), h('span', { class: 'num' }, upText(pub.uptime))) : null),
       h('span', { class: 'mid' },
         h('span', { class: 'readout' }, h('span', { class: 'big num' }, n(pub.bitrate)), h('span', { class: 'unit' }, 'kb/s')),
